@@ -1,6 +1,6 @@
 # F# Expression Evaluator for Visual Studio — Design
 
-Status: **draft for review** (2026-10-22). M0 (spikes and the F#-only VSIX layout) is done; see §13.
+Status: **draft for review** (2026-10-22). M0–M3 and M5 are done, M4 is in progress; see §11.
 
 This document says what an F# expression evaluator (EE) for the Visual Studio
 managed debugger should do, and how. It is based on:
@@ -890,11 +890,11 @@ Removed in M0: `ExpressionEvaluator.csproj`, `Properties/`, the root
 | **M0** ✅ | Spikes: F#-only VSIX skeleton loads in VS 18 Exp; RP registered for F# that chains everything; decoder stub. Confirm every **(verify)** item: chaining, msvsmon loading, `GetSymReader` returning portable metadata, reading F# resources from debuggee memory. | Done 2026-10-22, see §13 |
 | **M1** ✅ | **Result Provider v1**: shapes from §5.2, values and types (§5.3), full names (§5.4), hiding rules, delegation; unit tests against live values. Expressions still evaluated by C#. | Done 2026-10-22, see §14 |
 | **M2** ✅ | **Frame and instruction decoder** (§7) | Done 2026-10-22, see §15 |
-| **M3** 🚧 | **Compiler core in the FCS branch**: in-memory `TcImports` with sigdata; frame `TcEnv`; storage hooks; pre-seeded locals; query emit; accessor domain. Tested in-process, without VS. | In progress, see §16 |
-| **M4** | **Concord integration**: metadata context and caching, retries, aliases, format specifiers, Locals query (`1714`), assignment, side-effect flags, C# fallback switch | Watch, Immediate, conditional breakpoints and tracepoints work in `TestDebuggee`; perf targets (§6.9) met |
-| **M5** | Closures, state machines and temporaries (§6.4); custom type info (§6.8); RP uses it | `task`, `seq` and closure frames show the right variables |
+| **M3** ✅ | **Compiler core in the FCS branch**: in-memory `TcImports` with sigdata; frame `TcEnv`; storage hooks; pre-seeded locals; query emit; accessor domain. Tested in-process, without VS. | Done 2026-10-24, see §16. The core moved from the FCS branch to this repo in §18 |
+| **M4** 🚧 | **Concord integration**: metadata context and caching, retries, aliases, format specifiers, Locals query (`1714`), assignment, side-effect flags, C# fallback switch | Watch, Immediate, conditional breakpoints and tracepoints work in `TestDebuggee` (§17, item 6). Perf targets (§6.9) are not met yet: see "Next in M4" (§17) |
+| **M5** ✅ | Closures, state machines and temporaries (§6.4); custom type info (§6.8); RP uses it | Done 2026-11-02, see §17, items 15 and 17–21 |
 | **M6** | Upstream work: PDB CDIs (§9) in `dotnet/fsharp`; EE consumes them when present | Heuristics become fallbacks |
-| later | Immediate `let` variables, F#-syntax `DebuggerDisplay`, function resolver for F# names, vsdbg/VS Code, out-of-process compiler, full RP port | — |
+| later | ~~Immediate `let` variables~~ (§17, item 31), F#-syntax `DebuggerDisplay`, function resolver for F# names, vsdbg/VS Code, out-of-process compiler, full RP port | — |
 
 M1 and M2 do not need FCS and ship value on their own. M3 runs in parallel in
 the `dotnet/fsharp` branch.
@@ -1447,9 +1447,9 @@ surgery than planned:
 **Next in M3**
 
 - **The rest of §6.4.** Hoisted names that clash (if the compiler renames
-  them), and ref-cell unwrapping.
-- **The rest of §6.6–6.8.** Assignment to record fields and user variables,
-  and custom type info.
+  them), and ~~ref-cell unwrapping~~ (§17, item 15).
+- ~~**The rest of §6.6–6.8.** Assignment to record fields and user variables,
+  and custom type info.~~ Done in §17, items 18, 20, 23 and 31.
 
 ## 17. M4 progress (2026-10-24)
 

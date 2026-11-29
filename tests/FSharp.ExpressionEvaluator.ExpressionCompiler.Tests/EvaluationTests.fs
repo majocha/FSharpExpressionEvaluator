@@ -146,6 +146,15 @@ module EvalFixtures =
     /// Immutable fields: a record's and a class's `val`.
     let withFields (point: Point) (pair: Pair) = point.X + pair.First
 
+    [<Struct>]
+    type StructPoint = { SX: int; SY: int }
+
+    type Holder = { Inner: StructPoint }
+
+    /// Struct records: a parameter, a field of a record and an array element.
+    let withStructRecords (sp: StructPoint) (holder: Holder) (points: StructPoint[]) =
+        sp.SX + holder.Inner.SX + points.Length
+
     let makeClosure () =
         let captured = 5
         fun (x: int) -> captured + x
@@ -191,6 +200,10 @@ module EvalFixtures =
         total.Value + xs.Length + names.Value.Length + counts.Value.Length + units.Length + pairs.Length + (f xs).Value.Length
 
     let anonymousRecordParameter (r: {| Name: string; Count: int |}) (pairs: {| Key: int |} array) = r.Count + pairs.Length
+
+    /// Anonymous records whose fields the debugger edits: one, one inside another, and a struct one.
+    let anonymousRecordEdits (r: {| Name: string; Count: int |}) (outer: {| Inner: {| Key: int |}; Tag: char |}) (s: struct {| A: int |}) =
+        r.Count + outer.Inner.Key + s.A
 
     let makeAnonymousRecordClosure () =
         let captured = {| Name = "captured"; Count = 5 |}
@@ -1194,6 +1207,29 @@ let ``assignment to immutable fields, as the debugger edits values`` () =
     | Ok _ -> failwith "'point.X <- 5' should not check"
 
 [<Fact>]
+let ``assignment to fields of struct records`` () =
+    let frameMethod = methodOf fixtures "withStructRecords"
+    let holder: EvalFixtures.Holder = { Inner = { SX = 1; SY = 2 } }
+    let points: EvalFixtures.StructPoint[] = [| { SX = 3; SY = 4 } |]
+    let args = [| box ({ SX = 5; SY = 6 }: EvalFixtures.StructPoint); box holder; box points |]
+
+    (queryMethod (assign true frameMethod "points[0].SX" "20")).Invoke(null, args) |> ignore
+    Assert.Equal(20, points[0].SX)
+    Assert.Equal(4, points[0].SY)
+
+    // The parameter: a store through its address (ldarga.s 0), not to a copy. Reflection passes a
+    // copy of the struct, so the store is checked in the IL.
+    let il = (queryMethod (assign true frameMethod "sp.SX" "30")).GetMethodBody().GetILAsByteArray()
+    Assert.Equal<byte list>([ 0x0Fuy; 0x00uy ], il |> Array.take 2 |> List.ofArray)
+    Assert.Contains(0x7Duy, il)
+
+    // A struct in an immutable field has no address: F# would store to a copy. The edit fails with
+    // FS0257 and doesn't lose the value without a word.
+    match session.Value.CompileAssignment(frameOf frameMethod, "holder.Inner.SX", "10", localsAsParameters = true) with
+    | Ok _ -> failwith "holder.Inner.SX should not compile"
+    | Error diagnostics -> Assert.Contains(diagnostics, fun d -> d.Number = 257)
+
+[<Fact>]
 let ``the result provider's full names of union case fields compile`` () =
     let withUnions = methodOf fixtures "withUnions"
     let args =
@@ -1423,6 +1459,44 @@ let ``anonymous record parameters and captured values`` () =
     let invoke = closure.GetType().GetMethod("Invoke", [| typeof<int> |])
     Assert.Equal((box "captured", "string"), evaluate invoke [ closure; 1 ] "captured.Name")
     Assert.Equal((box 6, "int"), evaluate invoke [ closure; 1 ] "captured.Count + x")
+
+[<Fact>]
+let ``assignment to fields of anonymous records`` () =
+    let frameMethod = methodOf fixtures "anonymousRecordEdits"
+    let r = {| Name = "p"; Count = 2 |}
+    let outer = {| Inner = {| Key = 7 |}; Tag = 'a' |}
+    let args = [| box r; box outer; box (struct {| A = 1 |}) |]
+
+    let store target value =
+        let compiled = assign true frameMethod target value
+        Assert.Equal("unit", compiled.ResultType)
+        Assert.True compiled.PotentialSideEffect
+        (queryMethod compiled).Invoke(null, args) |> ignore
+
+    // F# rejects these assignments (FS0799); the debugger stores to the fields.
+    store "r.Count" "r.Count * 10"
+    store "r.Name" "\"q\""
+    store "outer.Inner.Key" "8"
+    store "outer.Tag" "'b'"
+    Assert.Equal(20, r.Count)
+    Assert.Equal("q", r.Name)
+    Assert.Equal(8, outer.Inner.Key)
+    Assert.Equal('b', outer.Tag)
+
+    // The value is typed as the field.
+    match session.Value.CompileAssignment(frameOf frameMethod, "r.Count", "\"text\"", localsAsParameters = true) with
+    | Ok _ -> failwith "a string should not be stored to an int field"
+    | Error diagnostics -> Assert.Contains(diagnostics, fun d -> d.Number = 1)
+
+    // A struct anonymous record has no address here, as a struct record in an immutable field.
+    match session.Value.CompileAssignment(frameOf frameMethod, "s.A", "5", localsAsParameters = true) with
+    | Ok _ -> failwith "s.A should not compile"
+    | Error diagnostics -> Assert.Contains(diagnostics, fun d -> d.Number = 799)
+
+    // Expressions still can't assign them, as in source.
+    match compile frameMethod "r.Count <- 5" with
+    | Error diagnostics -> Assert.Contains(diagnostics, fun d -> d.Number = 799)
+    | Ok _ -> failwith "'r.Count <- 5' should not check"
 
 [<Fact>]
 let ``parameters typed by the frame's own assembly`` () =

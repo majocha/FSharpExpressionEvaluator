@@ -164,7 +164,7 @@ let ``identifiers are left as they are`` () =
         Assert.Equal($"``{name}``", FSharpTypes.fsharpIdent name)
 
 [<Fact>]
-let ``only array elements and record fields are editable`` () =
+let ``only array elements and fields of records are editable`` () =
     let editable (value: obj) =
         FSharpValues.tryChildren FSharpValues.defaultOptions (Some "v") (live value)
         |> Option.get
@@ -173,11 +173,13 @@ let ``only array elements and record fields are editable`` () =
     Assert.Equal<(string * bool) list>([ "[0]", true ], editable [| 1 |])
     Assert.Equal<(string * bool) list>([ "X", true; "Y", true ], editable { X = 1; Y = 2 })
     Assert.Equal<(string * bool) list>([ "contents", true ], editable (ref 1))
+    // The expression compiler makes the store that F# rejects (FS0799), except in a struct.
+    Assert.Equal<(string * bool) list>([ "A", true ], editable {| A = 1 |})
+    Assert.Equal<(string * bool) list>([ "A", false ], editable (struct {| A = 1 |}))
     // No assignment in F# to these.
     Assert.Equal<(string * bool) list>([ "[0]", false ], editable [ 1 ])
     Assert.Equal<(string * bool) list>([ "Item1", false; "Item2", false ], editable (1, 2))
     Assert.Equal<(string * bool) list>([ "Item1", false; "Item2", false ], editable (struct (1, 2)))
-    Assert.Equal<(string * bool) list>([ "A", false ], editable {| A = 1 |})
     Assert.Equal<(string * bool) list>([ "radius", false ], editable (Circle 2.0))
     Assert.Equal<(string * bool) list>([ "[1]", false ], editable (Map.ofList [ 1, "a" ]))
     Assert.Equal<(string * bool) list>([ "[0]", false ], editable (Set.ofList [ 1 ]))

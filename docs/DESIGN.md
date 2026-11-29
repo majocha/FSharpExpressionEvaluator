@@ -2128,12 +2128,12 @@ assignments in F# frames, live in VS.
       frame's values mutable. The same applies to a class's `val` fields.
       Expressions still get FS0005, as in source.
     - **Limits.**
-      - An anonymous record's field gives FS0799 ("Invalid assignment"), a
+      - ~~An anonymous record's field gives FS0799 ("Invalid assignment"), a
         hard error without a typed tree. So these fields are still not
-        editable.
+        editable.~~ Editable since item 37, except in a struct one.
       - Union case fields are not editable. Their rows' full names are a
         `match` (item 24), which is not a target of an assignment.
-      - Struct records are not tested.
+      - ~~Struct records are not tested.~~ Tested in item 37.
     - **Tests.** `assignment to immutable fields, as the debugger edits
       values`: a record field and a class's `val` field, observed on the
       objects, and FS0005 for the same store as an expression.
@@ -2807,6 +2807,42 @@ assignments in F# frames, live in VS.
       `--shapes` mode has breaks X10 and X11 in a `seq` with two loops, and
       `Test-Debugger.ps1` checks them. All 5 runs pass on net11.0 and on
       net48. The net48 run also covers item 35.
+
+37. **Edits of struct records and anonymous records (§6.6, 2026-11-29).**
+    Item 23 left these two open.
+    - **Struct records.** A field of a struct record parameter or local is
+      stored through the variable's address (`ldarga`, `stfld`). A field of
+      a struct record in an array element is stored through `ldelema`. These
+      worked already. A struct in an immutable field (`holder.Inner.X`,
+      where `Inner` is a record field) has no address. F# reports FS0257
+      and would store to a copy, so the edit stays an error and no value is
+      lost without a word.
+    - **Anonymous records.** F# rejects `r.Count <- 5` with FS0799 and gives
+      no typed tree. When an assignment fails with FS0799,
+      `CompileAssignment` compiles it again as `[ (target); (value) ]`
+      (`QueryRequest.AnonymousFieldStore`). This reads the field and types
+      the value as the field. When the first item is a read of a field of a
+      reference anonymous record, the query becomes a store to the field's
+      backing field (`Count@`, of the class's type parameter for that field).
+      Otherwise the assignment's own errors stay. A wrong value type gives
+      FS0001.
+    - **The placeholder.** A field instruction on the anonymous record's
+      class can't be in the typed tree. The optimizer imports the declaring
+      type of each field access, to check for protected fields, and the
+      class is not an entity of its assembly's F# signature (FS0193). So the
+      store is a call to a placeholder, `Operators.<>StoreAnonymousField:Count@`,
+      generic over the field types. After code generation,
+      `replaceAnonymousFieldStores` makes it the `stfld`, on the class with
+      the call's type arguments. This is the method of `GetVariableAddress`
+      (item 31).
+    - **Result provider.** The fields of an anonymous record are editable
+      rows, except in a `struct {| … |}`.
+    - **Tests.** `assignment to fields of struct records`, `assignment to
+      fields of anonymous records` (two fields, a nested record, FS0001,
+      FS0799 for a struct one and for an expression) and `only array
+      elements and fields of records are editable`. `Test-Debugger.ps1`
+      edits `anon` / `Count` at break 1 and reads 4 back, and checks that
+      the row is editable. All 5 runs pass on net11.0 and on net48.
 
 **Next in M4**
 

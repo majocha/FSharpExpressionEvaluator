@@ -583,9 +583,10 @@ type Child =
         DeclaredType: IType option
         FullName: string option
         /// Whether an edit of the row can compile an assignment to its full name: an array element, or
-        /// a field of a record or ref cell (immutable ones too, docs/DESIGN.md §17, item 23). Other
-        /// rows are read-only: F# has no assignment to a tuple item, a list item, a map entry, a union
-        /// case or exception field, or an anonymous record field (FS0799).
+        /// a field of a record or ref cell (immutable ones too, docs/DESIGN.md §17, item 23), or of an
+        /// anonymous record (item 37). Other rows are read-only: F# has no assignment to a tuple item,
+        /// a list item, a map entry, a union case or exception field, and a struct anonymous record's
+        /// field has no address.
         Editable: bool
     }
 
@@ -678,7 +679,9 @@ let tryChildPages (options: Options) (parentFullName: string option) (v: IValue)
         | RecordShape FSharpException ->
             let fields = recordFields v.Type
             fieldChildren fields (fun i _ -> parentFullName |> Option.map (fun p -> FullNames.exceptionField p v.Type i fields.Length)) |> Some
-        | RecordShape AnonymousRecord -> fieldChildren (recordFields v.Type) (fun _ f -> memberName f.Name) |> Some
+        | RecordShape AnonymousRecord ->
+            let children = fieldChildren (recordFields v.Type) (fun _ f -> memberName f.Name)
+            Some(if v.Type.IsValueType then children else List.map editable children)
         | RecordShape _ -> fieldChildren (recordFields v.Type) (fun _ f -> memberName f.Name) |> List.map editable |> Some
         | BigIntShape -> Some []
         | LazyShape valueType ->

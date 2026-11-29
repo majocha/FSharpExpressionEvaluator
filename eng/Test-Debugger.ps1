@@ -140,7 +140,7 @@ $runs = @(
                 '1: tuple / Item2 => tuple.Item2 [read-only]'
                 '1: big9 / Item8 => big9.Rest.Item1'
                 '1: structTuple / Item2 => (let struct (_, x) = structTuple in x) [read-only]'
-                '1: anon / Count => anon.Count [read-only]'
+                '1: anon / Count => anon.Count [editable]'
                 '1: error / code => (match (error :> exn) with TestDebuggee.Program.MyError (x, _) -> x | _ -> failwith "not MyError") [read-only]'
                 '1: typedError / Data1 => (match (typedError :> exn) with TestDebuggee.Program.MyError (_, x) -> x | _ -> failwith "not MyError") [read-only]'
                 '1: xs / [1] => xs[1] [read-only]'
@@ -156,8 +156,9 @@ $runs = @(
             # field (as an edit of its row under `point`), a closure's captured value, a parameter and
             # a class let field.
             # Edits of Locals rows compile an assignment to the row's full name, which needs double
-            # backticks here: a local, and record fields under its row.
-            AssignLocal = @('4: runningTotal = 30', '1: the sum = 10', '1: odd / my field = 5', '1: odd / type = "u"', '1: ratio = 2.5', '1: text = "a\tc"', '1: money = 2.5M', '1: letter = ''r''', '1: array / [1] = 3.5')
+            # backticks here: a local, and record fields under its row. An anonymous record's field is
+            # a store that the expression compiler makes (F# rejects it with FS0799).
+            AssignLocal = @('4: runningTotal = 30', '1: the sum = 10', '1: odd / my field = 5', '1: odd / type = "u"', '1: ratio = 2.5', '1: text = "a\tc"', '1: money = 2.5M', '1: letter = ''r''', '1: array / [1] = 3.5', '1: anon / Count = 4')
             Assign = @('trip=4.5', 'point.X=5', 'captured=42', 'by=5', 'count=100')
         }
     }

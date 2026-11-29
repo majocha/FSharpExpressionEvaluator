@@ -1066,6 +1066,10 @@ type private QueryRequest =
     /// With `rows`, only the variables named there. `listed` receives the names of all of them,
     /// before they are compiled.
     | Locals of argumentsOnly: bool * rows: Set<string> option * listed: ResizeArray<string>
+    /// An assignment to a field of an anonymous record (`r.Name <- value`), which F# rejects with
+    /// FS0799. It is checked as `[ (target); (value) ]`, which reads the field and types the value
+    /// as the field, and then made a store to the field's backing field.
+    | AnonymousFieldStore of target: string * value: string
 
 /// Compiler temporaries the Locals window doesn't show (docs/DESIGN.md §6.4); expressions can
 /// still name them.
@@ -1449,6 +1453,41 @@ let rec private replaceFieldPlaceholders (fields: Collections.Generic.IReadOnlyD
 /// (FS1108, as the session doesn't have the intrinsics assembly). An F# module is skipped there.
 let private variableAddressPlaceholder = "<>GetVariableAddress"
 
+
+/// The placeholder of a store to a field of an anonymous record, in the typed tree: a generic method
+/// of FSharp.Core's `Operators` module, over the record's field types, which takes the record and
+/// the value. The method's name ends with the field's name. `replaceAnonymousFieldStores` turns it
+/// into the `stfld` once code is generated. Until then the anonymous record's class stays out of
+/// field instructions: the optimizer imports the declaring type of a field it sees (to check for
+/// protected fields), and the class is not an entity of its assembly's F# signature.
+let private anonymousFieldStorePlaceholder = "<>StoreAnonymousField:"
+
+/// Replaces the placeholders of anonymous record field stores with the stores. The record's type
+/// is the first argument's, with the call's type arguments, and the field is of the type parameter
+/// that the value's type names.
+let rec private replaceAnonymousFieldStores (td: ILTypeDef) =
+    let replace instr =
+        match instr with
+        | I_call(_, mspec, _) when mspec.Name.StartsWith anonymousFieldStorePlaceholder ->
+            match mspec.MethodRef.ArgTypes with
+            | [ recordType; ILType.TypeVar n ] ->
+                let declaringType = mkILBoxedTy recordType.TypeRef mspec.GenericArgs
+                let name = mspec.Name.Substring anonymousFieldStorePlaceholder.Length
+                I_stfld(Aligned, Nonvolatile, mkILFieldSpecInTy (declaringType, name, ILType.TypeVar n))
+            | _ -> instr
+        | _ -> instr
+
+    let methods =
+        td.Methods.AsList()
+        |> List.map (mapILBody (fun body ->
+            { body with
+                Code = { body.Code with Instrs = Array.map replace body.Code.Instrs }
+            }))
+
+    td.With(
+        methods = mkILMethods methods,
+        nestedTypes = mkILTypeDefs (td.NestedTypes.AsList() |> List.map replaceAnonymousFieldStores)
+    )
 
 /// Replaces the placeholders of `GetVariableAddress<T>` with calls to the debugger's intrinsic.
 let rec private replaceVariableAddresses (intrinsics: ILType) (td: ILTypeDef) =
@@ -2037,8 +2076,24 @@ type EvaluationSession
 
     member this.CompileAssignment(frame: FrameContext, target: string, value: string, ?localsAsParameters: bool) =
         let text = $"{target} <- (\n{value}\n)"
+        let localsAsParameters = defaultArg localsAsParameters false
 
-        this.CompileText(frame, text, defaultArg localsAsParameters false, true)
+        match this.CompileText(frame, text, localsAsParameters, true) with
+        // F# can't assign a field of an anonymous record (FS0799): the store is made after checking.
+        | Result.Error diagnostics as first when diagnostics |> List.exists (fun d -> d.Number = 799) ->
+            let store refCellsAsContents =
+                this.Compile(frame, QueryRequest.AnonymousFieldStore(target, value), localsAsParameters, true, refCellsAsContents, true)
+
+            match store true with
+            | Ok _ as stored -> stored
+            | Result.Error storeErrors ->
+                match store false with
+                | Ok _ as stored -> stored
+                // The target is a field of an anonymous record, and the value is wrong (FS0001):
+                // those errors. Otherwise it is not such a field: the assignment's own errors.
+                | Result.Error _ when storeErrors |> List.forall (fun d -> d.Number <> 799) -> Result.Error storeErrors
+                | Result.Error _ -> first
+        | result -> result
         |> Result.map (compiledExpression [])
 
     member this.CompileLocals(frame: FrameContext, argumentsOnly: bool, ?localsAsParameters: bool) =
@@ -2334,6 +2389,7 @@ type EvaluationSession
             | QueryRequest.Expression text -> text.Replace("\r\n", "\n")
             | QueryRequest.Declaration declaration -> declaration.Value.Replace("\r\n", "\n")
             | QueryRequest.Locals _ -> ""
+            | QueryRequest.AnonymousFieldStore(target, value) -> $"[ ({target}); (\n{value}\n) ]".Replace("\r\n", "\n")
 
         let quoted, origins = quoteDollarNames text
 
@@ -2347,7 +2403,8 @@ type EvaluationSession
                     { d with
                         Range = d.Range |> Option.bind (rangeInExpression text quoted origins)
                     })
-            | QueryRequest.Locals _ -> diagnostics |> List.map (fun d -> { d with Range = None })
+            | QueryRequest.Locals _
+            | QueryRequest.AnonymousFieldStore _ -> diagnostics |> List.map (fun d -> { d with Range = None })
 
         result {
             // The frame's method and the F# entities enclosing it.
@@ -3078,7 +3135,8 @@ type EvaluationSession
                     match request with
                     | QueryRequest.Locals(argumentsOnly, _, _) -> argumentsOnly
                     | QueryRequest.Expression _
-                    | QueryRequest.Declaration _ -> false
+                    | QueryRequest.Declaration _
+                    | QueryRequest.AnonymousFieldStore _ -> false
 
                 let localNames = localVals |> List.map _.LogicalName |> set
 
@@ -3247,7 +3305,8 @@ type EvaluationSession
             let queries =
                 match request with
                 | QueryRequest.Expression _
-                | QueryRequest.Declaration _ -> [ text, quoted ]
+                | QueryRequest.Declaration _
+                | QueryRequest.AnonymousFieldStore _ -> [ text, quoted ]
                 | QueryRequest.Locals(argumentsOnly, shown, listed) ->
                     let names =
                         if argumentsOnly then
@@ -3376,6 +3435,8 @@ type EvaluationSession
             // defines (an anonymous record it builds) is in the query's own assembly, which later
             // expressions can't name: such a value is declared as `obj`, and the query says so.
             let degradedDeclaration = ref None
+            // An AnonymousFieldStore whose target is not a field of a (reference) anonymous record.
+            let fieldStoreFailed = ref false
 
             let declaration (denv: DisplayEnv) =
                 match request with
@@ -3448,6 +3509,45 @@ type EvaluationSession
                                     (mkCompGenSequential m (storeVariable m variableTy declaration.Name valueExpr) result))
 
                         declared, resultTy)
+                | QueryRequest.AnonymousFieldStore _ ->
+                    Some(fun (body: Expr) (_: TType) ->
+                        let elements =
+                            match stripDebugPoints body with
+                            | Expr.Op(TOp.UnionCase _, _, [ target; rest ], _) ->
+                                match stripDebugPoints rest with
+                                | Expr.Op(TOp.UnionCase _, _, [ value; _ ], _) -> Some(stripDebugPoints target, value)
+                                | _ -> None
+                            | _ -> None
+
+                        match elements with
+                        // The anonymous record's class has a type parameter for each field, in the
+                        // order of the sorted names, and the field `Name@` of that type parameter. The
+                        // placeholder is generic in the same way, and its call has the field types.
+                        | Some(Expr.Op(TOp.AnonRecdGet(info, n), tinst, [ record ], mGet), value) when
+                            not (evalTupInfoIsStruct info.TupInfo)
+                            ->
+                            let typars = List.init tinst.Length (fun i -> mkILTyvarTy (uint16 i))
+
+                            let methodRef =
+                                mkILMethRef (
+                                    mkILTyRef (g.fslibCcu.ILScopeRef, "Microsoft.FSharp.Core.Operators"),
+                                    ILCallingConv.Static,
+                                    anonymousFieldStorePlaceholder + info.SortedNames[n] + "@",
+                                    tinst.Length,
+                                    [ mkILBoxedTy info.ILTypeRef typars; mkILTyvarTy (uint16 n) ],
+                                    ILType.Void
+                                )
+
+                            Expr.Op(
+                                TOp.ILCall(false, false, false, false, NormalValUse, false, false, methodRef, [], tinst, []),
+                                [],
+                                [ record; value ],
+                                mGet
+                            ),
+                            g.unit_ty
+                        | _ ->
+                            fieldStoreFailed.Value <- true
+                            body, g.unit_ty)
                 | _ -> None
 
             let implFile, checkedBodies =
@@ -3495,6 +3595,20 @@ type EvaluationSession
                     namedDebugPoints
                 ),
                 checkedBodies
+
+            do!
+                if fieldStoreFailed.Value then
+                    Result.Error
+                        [
+                            {
+                                Number = 799
+                                Message = "Invalid assignment"
+                                IsError = true
+                                Range = None
+                            }
+                        ]
+                else
+                    Ok()
 
             if rerunChecks then
                 do!
@@ -3556,12 +3670,20 @@ type EvaluationSession
                             CompilerGenerated = []
                         }
                     | true, (body, ty) ->
+                        // A field store was checked as a list of the field and the value.
+                        let isStore =
+                            match request with
+                            | QueryRequest.AnonymousFieldStore _ -> true
+                            | _ -> false
+
+                        let ty = if isStore then g.unit_ty else ty
+
                         {
                             Name = name
                             MethodName = methodName
                             ResultType = typeText denv ty
                             FSharpType = fsharpTypeName g denv ty
-                            PotentialSideEffect = mayHaveSideEffects g body
+                            PotentialSideEffect = isStore || mayHaveSideEffects g body
                             Shadowed = shadowedNames.Contains name
                             ReadOnlyResult =
                                 shadowedNames.Contains name
@@ -3653,6 +3775,7 @@ type EvaluationSession
                     let queryTypeDefs =
                         codegen.ilTypeDefs
                         |> List.map (replaceFieldPlaceholders fieldPlaceholders)
+                        |> List.map replaceAnonymousFieldStores
                         |> List.map (if intrinsics.IsValueCreated then replaceVariableAddresses intrinsics.Value else id)
                         |> List.map (fun td ->
                             if td.Name <> QueryTypeName then
@@ -3716,7 +3839,8 @@ type EvaluationSession
                 assembly,
                 (match request with
                  | QueryRequest.Expression _
-                 | QueryRequest.Declaration _ -> compiledQueries
+                 | QueryRequest.Declaration _
+                 | QueryRequest.AnonymousFieldStore _ -> compiledQueries
                  | QueryRequest.Locals _ -> compiledQueries |> List.filter (fun q -> q.Name <> ""))
         }
         |> Result.mapError inExpression

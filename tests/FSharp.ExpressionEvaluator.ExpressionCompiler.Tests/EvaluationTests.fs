@@ -294,6 +294,55 @@ module EvalFixtures =
         slot.Count <- slot.Count + n
         slot.Count
 
+    /// A frame with 42 variables of many F# shapes, as TestDebuggee's break 1 (44 there). The timings
+    /// test measures its Locals query (docs/DESIGN.md §6.9).
+    let manyLocals (xs: int list) (name: string) (trip: float<m>) =
+        let name = name.ToUpperInvariant()
+        let point = { X = 1; Y = 2 }
+        let shape = Circle 2.0
+        let rect = Rect(1.0, 2.5)
+        let opt = Some 42
+        let none: int option = None
+        let someShape = Some(Circle 1.5)
+        let result: Result<int, string> = Error "failed"
+        let tuple = (1, "a")
+        let structTuple = struct (1.5, 'c')
+        let empty: int list = []
+        let nested = [ [ 1; 2 ]; [ 3 ] ]
+        let longList = [ 1..200 ]
+        let array = [| 1.0; 2.5 |]
+        let map = Map.ofList [ "one", 1; "two", 2 ]
+        let set = Set.ofList [ 3; 1; 2 ]
+        let anon = {| Name = "anon"; Count = 3 |}
+        let cell = ref 7
+        let error = Boom(404, "not found")
+        let typedError = Boom(500, "typed")
+        let unitValue = ()
+        let boxed: obj = box [ 1; 2 ]
+        let add = fun (a: int) (b: int) -> a + b
+        let created = lazy [ 1; 2 ]
+        let pending = lazy 3
+        let big = 12345678901234567890123I
+        let ``the sum`` = 3 + 4
+        let odd = { ``my field`` = 1; ``type`` = "t" }
+        let oddUnion = ``My Case`` 7
+        let oddBox = { Inside = 2 }
+        let dict = Collections.Generic.Dictionary<string, int>()
+        let ratio = 2.0
+        let text = "a\tb"
+        let money = 1.5M
+        let letter = 'q'
+        let count64 = 5L
+        let grid = Array2D.init 2 3 (fun i j -> i * 3 + j)
+        let tree = Node(1, Node(2, Leaf))
+        let points = Map.ofList [ { X = 1; Y = 2 }, "p" ]
+        let big9 = (1, 2, 3, 4, 5, 6, 7, 8, 9)
+
+        ignore (point, shape, rect, opt, none, someShape, result, tuple, structTuple, empty, nested, longList)
+        ignore (array, map, set, anon, cell, error, typedError, unitValue, boxed, add, created, pending, big)
+        ignore (``the sum``, odd, oddUnion, oddBox, dict, ratio, text, money, letter, count64, grid, tree)
+        ignore (points, big9, xs, name, trip)
+
 let private all = BindingFlags.Public ||| BindingFlags.NonPublic ||| BindingFlags.Instance ||| BindingFlags.Static
 
 /// What a debuggee process has loaded: the runtime's implementation assemblies, FSharp.Core and this assembly.
@@ -1492,6 +1541,30 @@ let ``compiler temporaries are listed under one row`` () =
     // Not among the call stack's argument values.
     Assert.Equal<string list>([ "scale" ], localsOf frame frameMethod args true |> List.map (fun (n, _, _, _) -> n))
 
+/// A Locals query of 42 variables. Each query method takes all of them as arguments while F# compiles
+/// it, in one group of tupled arguments (docs/DESIGN.md §17, item 35).
+[<Fact>]
+let ``locals of a frame with many variables`` () =
+    let frameMethod = methodOf fixtures "manyLocals"
+
+    let locals =
+        [
+            "point"; "shape"; "rect"; "opt"; "none"; "someShape"; "result"; "tuple"; "structTuple"; "empty"
+            "nested"; "longList"; "array"; "map"; "set"; "anon"; "cell"; "error"; "typedError"
+            "boxed"; "add"; "created"; "pending"; "big"; "the sum"; "odd"; "oddUnion"; "oddBox"; "dict"
+            "ratio"; "text"; "money"; "letter"; "count64"; "grid"; "tree"; "points"; "big9"
+        ]
+
+    match session.Value.CompileLocals(frameOf frameMethod, false) with
+    | Ok compiled ->
+        Assert.Equal(String.concat ", " ([ "xs"; "name (shadowed)"; "trip"; "name" ] @ locals), compiled.Locals |> List.map _.Name |> String.concat ", ")
+        let queryType = Assembly.Load(compiled.Assembly).GetType(compiled.TypeName)
+
+        // Each query method takes the 3 parameters; the locals are the frame's slots.
+        for local in compiled.Locals do
+            Assert.Equal(3, queryType.GetMethod(local.MethodName, all).GetParameters().Length)
+    | Error diagnostics -> failwithf "%A" diagnostics
+
 [<Fact>]
 let ``locals list shadowed variables, read-only and named in backticks`` () =
     let once = methodOf fixtures "shadowedOnce"
@@ -1983,6 +2056,14 @@ let ``timings of the session and of queries`` () =
         median "CompileExpression 'x + y' (warm)" 20 (fun () -> s.CompileExpression(add, "x + y"))
         median "CompileExpression 'List.map (fun i -> i * 2) moduleValue' (warm)" 20 (fun () -> s.CompileExpression(add, "List.map (fun i -> i * 2) moduleValue"))
         median "CompileLocals withLocals (warm)" 20 (fun () -> s.CompileLocals(withLocals, false))
+        let manyLocals = frameOf (methodOf fixtures "manyLocals")
+        time "CompileLocals manyLocals (first)" (fun () -> s.CompileLocals(manyLocals, false)) |> ok "many locals"
+        median "CompileLocals manyLocals (warm)" 20 (fun () -> s.CompileLocals(manyLocals, false))
+
+        for _ in 1..3 do
+            let _, phases = Phases.record (fun () -> s.CompileLocals(manyLocals, false))
+            lines.Add $"CompileLocals manyLocals phases: {phases}"
+
         (s :> IDisposable).Dispose()
         let s2 = time "EvaluationSession.Create (again)" (fun () -> EvaluationSession.Create modules)
         time "CompileExpression 'x + y' (first, new session)" (fun () -> s2.CompileExpression(add, "x + y")) |> ok "x + y"

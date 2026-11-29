@@ -876,8 +876,13 @@ let private bindFrameValues
                         let lambda = mkLambda m unitArg (body, bodyTy)
                         mkTypeLambda m frameTypars (lambda, tyOfExpr g lambda), args
                     else
-                        mkMultiLambdas g m frameTypars (frameVals |> List.map List.singleton) (body, bodyTy),
-                        frameVals |> List.map (fun _ -> [ ValReprInfo.unnamedTopArg1 ])
+                        // One group of tupled arguments, as a method with byref parameters has. The
+                        // IL method is the same as for curried arguments, but curried ones are one
+                        // nested lambda each, and LowerLocalMutables collects the free variables of
+                        // each nested body again: with N frame values, N² for one query and N³ for
+                        // a Locals query of N variables.
+                        mkMultiLambdas g m frameTypars [ frameVals ] (body, bodyTy),
+                        [ frameVals |> List.map (fun _ -> ValReprInfo.unnamedTopArg1) ]
 
                 v.SetValReprInfo(Some(ValReprInfo(ValReprInfo.InferTyparInfo frameTypars, args, ValReprInfo.unnamedRetVal)))
                 v.SetType(tyOfExpr g lambda)

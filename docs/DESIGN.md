@@ -2756,6 +2756,30 @@ assignments in F# frames, live in VS.
       alone`. `the compiler warms up over the runtime's own assemblies` now also
       fails when the parser or the IL writer warm-up fails.
 
+35. **The Locals query of a large frame (§6.5, §6.9, 2026-11-29).** The
+    Locals query of TestDebuggee's break 1 (44 variables) took about 260 ms
+    warm in devenv. The optimizer used about 150 ms of it. The target is
+    50 ms.
+    - **Cause.** Each query method takes all the frame values as arguments
+      (§16, item 6). The arguments were curried: one nested lambda for each
+      frame value. `LowerLocalMutables`, a pass of `ApplyAllOptimizations`,
+      collects the free variables of each lambda body. Thus it walked the
+      body of each nested lambda again. With N frame values, this is N²
+      for one query method, and N³ for a Locals query of N variables.
+    - **Change.** `bindFrameValues` gives the frame values to the query
+      method as one group of tupled arguments, as a method with byref
+      parameters has. The IL method is the same. `LowerLocalMutables` then
+      walks each body one time.
+    - **Measured.** Tests, Release, .NET 11, 42 variables
+      (`` `timings of the session and of queries` ``): warm median 171 ms
+      before, 53 ms after. The optimizer phase went from 83–103 ms to 1 ms.
+      Live, devenv, break 1 in a later debug session: 55 ms (optimizer
+      2 ms), before 260 ms (optimizer 150 ms). The first Locals query of a
+      new devenv is still slow (about 230 ms), because of the JIT.
+    - **Tests.** `locals of a frame with many variables` compiles the Locals
+      query of the `manyLocals` fixture and checks its rows. The full suite
+      and `Test-Debugger.ps1` (net11.0) pass. net48 was not run again.
+
 **Next in M4**
 
 - Cold start (§6.9, §17 item 34): the first session of a devenv process is
@@ -2764,9 +2788,9 @@ assignments in F# frames, live in VS.
   which devenv has no native image of). NGen of it, which VS does for
   per-machine extensions (the VSIX asset's `Ngen` attributes; not measured:
   that needs admin and a per-machine install), would remove most of it.
-- The Locals query of a frame with 44 variables takes about 200 ms warm,
-  most of it in the optimizer (§17 item 34). The target of 50 ms was
-  measured with 24 variables.
+- ~~The Locals query of a frame with 44 variables takes about 200 ms warm,
+  most of it in the optimizer (§17 item 34).~~ About 55 ms since §17,
+  item 35. The target is 50 ms.
 
 
 ---

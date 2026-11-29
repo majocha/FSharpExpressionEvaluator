@@ -239,17 +239,21 @@ let private pdbScope (address: DkmClrInstructionAddress) =
             locals, opens
     | _ -> [], []
 
-/// The IL of the frame's method when it is a state machine's `MoveNext`, read from the loaded image:
-/// the stores to its fields give the scopes of the hoisted variables. Empty for other methods, for
-/// a method changed by Edit and Continue (the image has its first version) and when it can't be read.
-let private moveNextIL (address: DkmClrInstructionAddress) =
+/// The IL of the frame's method when it is a state machine's `MoveNext` or a `seq`'s `GenerateNext`,
+/// read from the loaded image: the stores to its fields give the scopes of the hoisted variables.
+/// Empty for other methods, for a method changed by Edit and Continue (the image has its first
+/// version) and when it can't be read.
+let private stateMachineIL (address: DkmClrInstructionAddress) =
     let m = address.ModuleInstance
 
     let rva =
         readMetadata m (fun md ->
             let methodDef = md.GetMethodDefinition(MetadataTypes.methodHandle address.MethodId.Token)
 
-            if md.GetString methodDef.Name <> "MoveNext" then 0 else methodDef.RelativeVirtualAddress)
+            match md.GetString methodDef.Name with
+            | "MoveNext"
+            | "GenerateNext" -> methodDef.RelativeVirtualAddress
+            | _ -> 0)
 
     if rva = 0 || address.MethodId.Version > 1u then
         [||]
@@ -314,7 +318,7 @@ let frameWith (address: DkmClrInstructionAddress) (debuggerAliases: Collections.
 
     let methodIL =
         try
-            moveNextIL address
+            stateMachineIL address
         with e ->
             Log.exn "EE" "Method IL" e
             [||]

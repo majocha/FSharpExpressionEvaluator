@@ -1446,8 +1446,8 @@ surgery than planned:
 
 **Next in M3**
 
-- **The rest of §6.4.** Hoisted names that clash (if the compiler renames
-  them), and ~~ref-cell unwrapping~~ (§17, item 15).
+- ~~**The rest of §6.4.** Hoisted names that clash (if the compiler renames
+  them), and ref-cell unwrapping.~~ Done in §17, items 15 and 36.
 - ~~**The rest of §6.6–6.8.** Assignment to record fields and user variables,
   and custom type info.~~ Done in §17, items 18, 20, 23 and 31.
 
@@ -2779,6 +2779,34 @@ assignments in F# frames, live in VS.
     - **Tests.** `locals of a frame with many variables` compiles the Locals
       query of the `manyLocals` fixture and checks its rows. The full suite
       and `Test-Debugger.ps1` (net11.0) pass. net48 was not run again.
+
+36. **Hoisted names that clash (§6.4, 2026-11-29).** When two hoisted
+    variables have the same name, the compiler gives the second field a
+    number: `squared`, then `squared0`. This occurs for a variable that
+    shadows another, and for variables of sibling scopes, such as two
+    loops.
+    - **`task`.** This worked already. The scope of each field comes from
+      its stores (§16, item 15), and a numbered field reads as its source
+      name (`name0` is `name`, item 17).
+    - **`seq`.** The variables of a `seq { }` that live across a `yield`
+      are fields of its `GeneratedSequenceBase<T>` subclass. `GenerateNext`
+      sets them where they are bound and clears them where their scope ends
+      (`LowerSequences`), as `MoveNext` does in a task. But the evaluator
+      used the stores and the numbered names only for resumable state
+      machines. Thus in a `seq` with two loops, Locals showed `squared`,
+      `squared0` and `enum0` in each loop.
+    - **Change.** Both kinds of frame now get the scopes from the stores,
+      and the numbered names. The enumerators of a `seq`'s loops (`enum`,
+      `enum0`, ...) are plumbing, as `enum` was. In the debugger,
+      `Debuggee.fs` now reads the IL of `GenerateNext` too. Before, it read
+      only the IL of `MoveNext`. The first live run found this: without
+      the IL, both `squared` fields were in scope at both breaks.
+    - **Tests.** `hoisted variables of the same name in sibling scopes read
+      their own fields` (task) and `... of a seq read their own fields`:
+      the rows, an expression and an assignment in each loop. TestDebuggee's
+      `--shapes` mode has breaks X10 and X11 in a `seq` with two loops, and
+      `Test-Debugger.ps1` checks them. All 5 runs pass on net11.0 and on
+      net48. The net48 run also covers item 35.
 
 **Next in M4**
 

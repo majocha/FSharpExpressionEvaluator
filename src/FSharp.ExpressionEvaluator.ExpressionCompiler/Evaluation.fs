@@ -2645,19 +2645,40 @@ type EvaluationSession
                        baseType.TypeRef.FullName = "Microsoft.FSharp.Core.CompilerServices.GeneratedSequenceBase`1"
                    | _ -> false
 
+            // The variables of both kinds are fields of the frame's `this`, bound and cleared in its
+            // code, and the compiler names them as the source does, with a number after a clash.
+            let hasHoistedVariables = isStateMachine || isSeq
+
+            let withoutDigits (name: string) = name.TrimEnd([| '0' .. '9' |])
+
+            let isEnumerator (f: FieldVariable) =
+                match tryTcrefOfAppTy g f.FieldType with
+                | ValueSome tcref ->
+                    List.contains
+                        tcref.CompiledRepresentationForNamedType.FullName
+                        [
+                            "System.Collections.IEnumerator"
+                            "System.Collections.Generic.IEnumerator`1"
+                            "System.Collections.Generic.IAsyncEnumerator`1"
+                        ]
+                | ValueNone -> false
+
+            // A `seq`'s `for` keeps its enumerator in `enum`, the next one in `enum0`, and so on.
             let isPlumbing =
                 let stateMachineFields = set [ "Data"; "ResumptionPoint" ]
                 let seqFields = set [ "pc"; "current"; "enum"; "redirect"; "redirectTo" ]
 
-                fun name ->
-                    (isStateMachine && stateMachineFields.Contains name)
-                    || (isSeq && seqFields.Contains name)
+                fun (f: FieldVariable) ->
+                    (isStateMachine && stateMachineFields.Contains f.FieldName)
+                    || (isSeq
+                        && (seqFields.Contains f.FieldName || (withoutDigits f.FieldName = "enum" && isEnumerator f)))
 
-            // Where `MoveNext` of a resumable state machine stores to each hoisted variable: first
-            // where it is bound, last where its scope ends (the compiler clears it there).
+            // Where the frame's code (`MoveNext` of a resumable state machine, `GenerateNext` of a
+            // `seq`) stores to each hoisted variable: first where it is bound, last where its scope
+            // ends (the compiler clears it there).
             let hoistedStores =
                 match modules.TryFind dllInfo.FileName with
-                | Some image when isStateMachine && frame.MethodIL.Length > 0 ->
+                | Some image when hasHoistedVariables && frame.MethodIL.Length > 0 ->
                     try
                         readImageMetadata image (fun md -> fieldStores md frame.MethodToken frame.MethodIL)
                     with e ->
@@ -2677,19 +2698,12 @@ type EvaluationSession
                     else
                         None
 
-            let withoutDigits (name: string) = name.TrimEnd([| '0' .. '9' |])
-
             // Variables of the computation expression's builder, inlined into the state machine with
             // the user's: awaiters, the enumerator of a `for`, the parts of `while`, `use` and
             // `try`. The compiler knows them (they are compiler-generated values) but doesn't mark
             // their fields, so FSharp.Core's are recognized by name and type; a field it does mark
             // is one too. Locals lists them under `[compiler generated]`.
             let isBuilderVariable (f: FieldVariable) =
-                let typeName () =
-                    match tryTcrefOfAppTy g f.FieldType with
-                    | ValueSome tcref -> tcref.CompiledRepresentationForNamedType.FullName
-                    | ValueNone -> ""
-
                 f.IsCompilerGenerated
                 || (isStateMachine
                     && match withoutDigits f.FieldName with
@@ -2698,14 +2712,7 @@ type EvaluationSession
                        | "condition"
                        | "compensation" -> isFunTy g f.FieldType && isUnitTy g (domainOfFunTy g f.FieldType)
                        | "e"
-                       | "resource" ->
-                           List.contains
-                               (typeName ())
-                               [
-                                   "System.Collections.IEnumerator"
-                                   "System.Collections.Generic.IEnumerator`1"
-                                   "System.Collections.Generic.IAsyncEnumerator`1"
-                               ]
+                       | "resource" -> isEnumerator f
                        | _ -> false)
 
             // Fields of `this` as variables: a closure's captured values, a class's `let` fields, a
@@ -2718,7 +2725,7 @@ type EvaluationSession
                 | [ thisVal ] ->
                     let own =
                         fieldsOf declaringType thisILType (fun m -> exprForVal m thisVal)
-                        |> List.filter (fun f -> not (isPlumbing f.FieldName))
+                        |> List.filter (fun f -> not (isPlumbing f))
 
                     let ofOriginalThis =
                         match own |> List.tryFind (fun f -> f.FieldName = "this") with
@@ -2760,7 +2767,7 @@ type EvaluationSession
                                     let source = withoutDigits f.FieldName
 
                                     if
-                                        isStateMachine
+                                        hasHoistedVariables
                                         && not isBuilder
                                         && source <> f.FieldName
                                         && List.contains source (List.truncate i ownNames)
@@ -3122,7 +3129,7 @@ type EvaluationSession
                 // field where it is bound (`use!`): after an await only the field has its value, so
                 // the local is not a row of its own.
                 let fields, locals =
-                    if isStateMachine then
+                    if hasHoistedVariables then
                         let rows = fields @ locals |> List.sortBy (fun (start, _, _) -> start)
 
                         let isCopied i (_, isField, (name, ty, _)) =
@@ -3222,7 +3229,7 @@ type EvaluationSession
                 let hoistedAndLocals =
                     (hoisted |> List.map (fun (f, start, _) -> start, f.Var))
                     @ (List.zip typedLocals scopedLocals |> List.map (fun ((l, _), v) -> l.Start, v))
-                    |> (if isStateMachine then List.sortBy fst else id)
+                    |> (if hasHoistedVariables then List.sortBy fst else id)
                     |> List.map snd
 
                 (staticFieldVariables |> List.map _.Var)

@@ -187,7 +187,7 @@ $runs = @(
     @{
         Name = 'frame shapes'
         Arguments = @{
-            Breaks = 9
+            Breaks = 11
             Shapes = $true
             Expressions = @()
             Expect = @(
@@ -215,12 +215,15 @@ $runs = @(
                 # Expected error: a lambda that holds no `this` (here in a static member) has nothing in
                 # its metadata that names the class, so its `static let` values are not variables.
                 '9: factor => !error'
+                # Hoisted variables of the same name in two loops of a seq: each reads its own field.
+                '10: squared => 4'
+                '11: squared => 8'
             )
             # The unit of a measure parameter is erased at run time: `float<'u>` is the right Type column.
             ExpectType = @('5: distance * factor => float<''u>')
-            ExpectLocalType = @('1: x => int', '1: n => int', '3: this => TestDebuggee.Program.Segment', '4: span => Span<int>', '4: text => ReadOnlySpan<char>', '4: count => int', '5: distance => float<''u>', '8: doubled => int')
+            ExpectLocalType = @('1: x => int', '1: n => int', '3: this => TestDebuggee.Program.Segment', '4: span => Span<int>', '4: text => ReadOnlySpan<char>', '4: count => int', '5: distance => float<''u>', '8: doubled => int', '10: squared => int', '11: squared => int')
             ExpectLocalChild = @('3: this / Low => 3')
-            ExpectNoLocal = @('8: next')
+            ExpectNoLocal = @('8: next', '10: enum', '10: squared (shadowed)', '11: squared (shadowed)', '11: squared0', '11: enum0')
             Expand = @('4: span', '4: text')
             AssignLocal = @('1: x = 9')
             Assign = @('calls=50')

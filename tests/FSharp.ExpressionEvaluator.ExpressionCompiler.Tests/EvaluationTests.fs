@@ -247,6 +247,43 @@ module EvalFixtures =
             return name.Length + counter + int other.Length
         }
 
+    /// Two loops with a hoisted variable of the same name each: the compiler gives the second one
+    /// another field name.
+    let taskSiblings (items: int list) =
+        task {
+            let mutable total = 0
+
+            for item in items do
+                let squared = item * item
+                do! System.Threading.Tasks.Task.Yield()
+                probe "first loop"
+                total <- total + squared
+
+            for item in items do
+                let squared = item * item * item
+                do! System.Threading.Tasks.Task.Yield()
+                probe "second loop"
+                total <- total + squared
+
+            return total
+        }
+
+    /// The same in a `seq { }`: each `squared` lives across a `yield`, so it is a field.
+    let seqSiblings (items: int list) =
+        seq {
+            for item in items do
+                let squared = item * item
+                yield squared
+                probe "first seq loop"
+                yield squared + 1
+
+            for item in items do
+                let squared = item * item * item
+                yield squared
+                probe "second seq loop"
+                yield squared + 1
+        }
+
     /// A state machine of a generic function: a generic struct.
     let taskGeneric (value: 'T) =
         task {
@@ -2120,7 +2157,9 @@ let private probedFrame =
     let ran =
         lazy
             ((EvalFixtures.taskScopes 1 "n" [ 2 ]).Wait()
-             (EvalFixtures.taskGeneric "g").Wait())
+             (EvalFixtures.taskGeneric "g").Wait()
+             (EvalFixtures.taskSiblings [ 2 ]).Wait()
+             EvalFixtures.seqSiblings [ 2 ] |> Seq.iter ignore)
 
     fun label ->
         ran.Force()
@@ -2938,3 +2977,58 @@ let ``static let values are not in scope in a closure without the class's this``
         match session.Value.CompileExpression(frame, text) with
         | Ok _ -> failwithf "%s: '%s' compiled" label text
         | Error diagnostics -> Assert.Equal(39, diagnostics.Head.Number)
+
+[<Fact>]
+let ``hoisted variables of the same name in sibling scopes read their own fields`` () =
+    // The second loop's `squared` is the field `squared0`. The field of the mutable `total` is a
+    // ref cell, which reads as its contents (docs/DESIGN.md §17, item 15).
+    let machine () =
+        snd (stateMachine fixtures "taskSiblings" [ "squared", box 4; "squared0", box 8; "total", box (ref 1) ])
+
+    for label, expected, field in [ "first loop", 4, "squared"; "second loop", 8, "squared0" ] do
+        let _, frame = probedFrame label
+        let rows, _ = rowsOf frame
+        Assert.Equal<string list>([ "items"; "total"; "item"; "squared" ], rows)
+
+        // The frame's local `item` follows the state machine.
+        let args = [| machine (); box 2 |]
+
+        let evaluate text =
+            run (session.Value.CompileExpression(frame, text, localsAsParameters = true)) (List.ofArray args) text
+
+        Assert.Equal((box (expected + 1), "int"), evaluate "squared + total")
+
+        match session.Value.CompileAssignment(frame, "squared", "100", localsAsParameters = true) with
+        | Error diagnostics -> failwithf "%A" diagnostics
+        | Ok compiled ->
+            (queryMethod compiled).Invoke(null, args) |> ignore
+            Assert.Equal(box 100, args[0].GetType().GetField(field, all).GetValue args[0])
+
+[<Fact>]
+let ``hoisted variables of the same name in sibling scopes of a seq read their own fields`` () =
+    let generator =
+        fixtures.GetNestedTypes all |> Array.find (fun t -> t.Name.StartsWith "seqSiblings@")
+
+    for label, expected, field in [ "first seq loop", 4, "squared"; "second seq loop", 8, "squared0" ] do
+        let _, frame = probedFrame label
+        // The loops' enumerators (`enum`, `enum0`) are the builder's, and only one `squared` is in scope.
+        let rows, generated = rowsOf frame
+        Assert.Equal<string list>([ "items"; "item"; "squared" ], rows)
+        Assert.Empty generated
+
+        let machine = Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject generator
+        generator.GetField("squared", all).SetValue(machine, 4)
+        generator.GetField("squared0", all).SetValue(machine, 8)
+        // GenerateNext(this, next), then its local `item`
+        let args = [| machine; null; box 2 |]
+
+        let evaluate text =
+            run (session.Value.CompileExpression(frame, text, localsAsParameters = true)) (List.ofArray args) text
+
+        Assert.Equal((box (expected + 2), "int"), evaluate "squared + item")
+
+        match session.Value.CompileAssignment(frame, "squared", "100", localsAsParameters = true) with
+        | Error diagnostics -> failwithf "%A" diagnostics
+        | Ok compiled ->
+            (queryMethod compiled).Invoke(null, args) |> ignore
+            Assert.Equal(box 100, generator.GetField(field, all).GetValue machine)

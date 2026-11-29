@@ -308,6 +308,23 @@ let seqLocal (n: int) =
         yield doubled + 1
     }
 
+/// Breaks X10 and X11: two loops of a `seq { }` with a `squared` each. Both live across a `yield`,
+/// so they are fields, and the second loop's field is `squared0`. Locals shows one `squared` in each.
+let seqSiblings (items: int list) =
+    seq {
+        for item in items do
+            let squared = item * item
+            yield squared
+            Debugger.Break()
+            yield squared + 1
+
+        for item in items do
+            let squared = item * item * item
+            yield squared
+            Debugger.Break()
+            yield squared + 1
+    }
+
 let private shapes () =
     let mutable target = 5
     byrefParameter &target 2 |> ignore
@@ -321,6 +338,7 @@ let private shapes () =
     Registry("reg").ScaleAll [ 1 ] |> ignore
     seqLocal 4 |> Seq.toList |> ignore
     StaticLambda.ScaleAll [ 1 ] |> ignore
+    seqSiblings [ 2 ] |> Seq.toList |> ignore
 
 [<EntryPoint>]
 let main argv =

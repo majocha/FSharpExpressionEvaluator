@@ -237,15 +237,17 @@ as an artifact.
 - **Open VSIX Gallery**: each push to `master` uploads the VSIX to the
   [Open VSIX Gallery](https://www.vsixgallery.com/extension/FSharp.ExpressionEvaluator.f049de54-75e7-4bb4-9839-fb6993919394).
   This gives nightly builds. No account or token is necessary.
-- **Visual Studio Marketplace**: put `[release]` in the commit message, or start the workflow
-  manually. The workflow then publishes to the Marketplace and makes a GitHub release with
-  the tag `v<version>`. The repository secret `VS_MARKETPLACE_PAT` must contain the token (see below).
+- **Visual Studio Marketplace**: run the Release workflow (`.github/workflows/release.yml`) in the
+  Actions tab. It publishes the head of `master` to the Marketplace and makes a GitHub release with
+  the tag `v<version>`. It publishes with Marketplace Trusted Publishing, so the repository keeps
+  no token. The top of [release.yml](.github/workflows/release.yml) tells the Marketplace setup.
 
 To get the nightly builds in Visual Studio, add an additional extension gallery in **Tools >
 Options > Environment > Extensions** with the URL
 `https://www.vsixgallery.com/feed/extension/FSharp.ExpressionEvaluator.f049de54-75e7-4bb4-9839-fb6993919394`.
 
-To publish to the Visual Studio Marketplace from your computer, commit all changes first. Then run:
+To publish to the Visual Studio Marketplace from your computer without the workflow, commit all
+changes first. Then run:
 
 ```powershell
 $env:VS_MARKETPLACE_PAT = '<token>'

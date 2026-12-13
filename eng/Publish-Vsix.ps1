@@ -4,7 +4,7 @@ param(
     # organizations". If not set, the script uses $env:VS_MARKETPLACE_PAT.
     [string] $PersonalAccessToken = $env:VS_MARKETPLACE_PAT,
     [switch] $SkipBuild,
-    # Publish this VSIX file and do not build. The GitHub workflow uses this.
+    # Publish this VSIX file and do not build.
     [string] $Vsix,
     # Publish from a working tree with changes. The version comes from the commit count only,
     # so a later commit then gets the same version, and the Marketplace refuses it.

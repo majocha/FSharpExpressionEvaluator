@@ -1,0 +1,99 @@
+name: Release
+
+# Publishes the head of master to the Visual Studio Marketplace, and makes a GitHub release with the
+# tag v<version>. Start it from the Actions tab (Run workflow).
+#
+# It signs in to the Marketplace with Trusted Publishing (GitHub OIDC), so it needs no token. The publisher
+# "majocha" (src/FSharp.ExpressionEvaluator.Vsix/publishManifest.json) has a Trusted Publishing policy for
+# this repository and the workflow file release.yml, with no environment (https://marketplace.visualstudio.com/manage).
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  # The OIDC token that the Marketplace trades for a publishing credential of 15 minutes.
+  id-token: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    env:
+      # A short path for the dotnet/fsharp checkout: its deepest files would pass 260 characters.
+      FSHARP_EE_CACHE: C:\fsharp-ee
+      DOTNET_CLI_TELEMETRY_OPTOUT: 1
+      DOTNET_NOLOGO: 1
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The last part of the version is the commit count (Directory.Build.targets).
+          fetch-depth: 0
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+
+      # The same cache as build.yml: the private compiler and fsc (eng/Build-Compiler.ps1) depend only
+      # on the pinned commit and the files that build it.
+      - name: Cache private compiler
+        id: compiler-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            artifacts/compiler
+            artifacts/fsc
+          key: compiler-${{ hashFiles('eng/fsharp.commit', 'eng/Build-Compiler.ps1', 'eng/PrivateCompiler.targets') }}
+
+      - name: Build private compiler
+        if: steps.compiler-cache.outputs.cache-hit != 'true'
+        run: |
+          git config --global core.longpaths true
+          ./eng/Build-Compiler.ps1
+
+      # Compiled with the private fsc, as in build.yml (released SDKs' compiler has Debug-build
+      # regressions, README.md).
+      - name: Build
+        run: dotnet build FSharp.ExpressionEvaluator.slnx -c Release -v minimal "-p:DotnetFscCompilerPath=$PWD\artifacts\fsc\fsc.dll"
+
+      - name: Test
+        run: dotnet test FSharp.ExpressionEvaluator.slnx -c Release --no-build -v minimal "-p:DotnetFscCompilerPath=$PWD\artifacts\fsc\fsc.dll"
+
+      - name: Find the VSIX and its version
+        id: vsix
+        shell: pwsh
+        run: |
+          $file = Get-ChildItem src/FSharp.ExpressionEvaluator.Vsix/bin/Release -Recurse -Filter *.vsix | Select-Object -First 1
+          if (-not $file) { throw "No VSIX was built." }
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $zip = [IO.Compression.ZipFile]::OpenRead($file.FullName)
+          try {
+            $reader = New-Object IO.StreamReader($zip.GetEntry("extension.vsixmanifest").Open())
+            [xml]$manifest = $reader.ReadToEnd(); $reader.Close()
+          } finally { $zip.Dispose() }
+          $version = $manifest.PackageManifest.Metadata.Identity.Version
+          if (git tag --list "v$version") { throw "The tag v$version is already there: this version was released." }
+          "path=$($file.FullName)" >> $env:GITHUB_OUTPUT
+          "version=$version" >> $env:GITHUB_OUTPUT
+          "Version $version"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FSharp.ExpressionEvaluator.Vsix.vsix
+          path: ${{ steps.vsix.outputs.path }}
+
+      # The action does the OIDC exchange itself (VsixPublisher -oidc has a bug, microsoft/vsmarketplace#2310)
+      # and gets a VsixPublisher that works. Pinned to the commit of v2.2.3.
+      - name: Publish to the Visual Studio Marketplace
+        uses: madskristensen/publish-marketplace@13c084dbc985120c3e88f5cb194df3b97f39ad3b
+        with:
+          extension-file: ${{ steps.vsix.outputs.path }}
+          publish-manifest-file: src/FSharp.ExpressionEvaluator.Vsix/publishManifest.json
+          oidc: true
+
+      - name: Make the GitHub release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "v${{ steps.vsix.outputs.version }}"
+          gh release create $tag "${{ steps.vsix.outputs.path }}" --target $env:GITHUB_SHA --title $tag --generate-notes

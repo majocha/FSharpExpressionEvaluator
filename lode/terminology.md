@@ -1,0 +1,28 @@
+# Terminology
+
+- **Concord**: the Visual Studio debug engine and its extension API (`Microsoft.VisualStudio.Debugger.*`, `Dkm*` types).
+- **EE**: expression evaluator. This repository, or Roslyn's C# one.
+- **RP**: result provider. It turns a `DkmClrValue` into rows (`DkmEvaluationResult`).
+- **Chaining**: a call to the same Concord method on its first argument. It goes to the next implementer, which is C#. Every F# entry point chains what it does not handle.
+- **F# frame**: a stack frame whose PDB language is F# (`AB4F38C9-B6E6-43BA-BE3B-58080B2CCCE3`). All interface groups filter on it.
+- **F# shape**: a type that the RP renders itself: union, record, anonymous record, tuple, list, array, `Map`, `Set`, closure, `Lazy`, `bigint`, unit, F# exception. Other types go to C#. See `FSharpTypes.Shape`.
+- **LMR**: `Microsoft.VisualStudio.Debugger.Metadata`, the type model that the debugger gives to the RP. It is parallel to System.Reflection, so F# reflection cannot use it.
+- **`IType`, `IValue`**: the RP's own model (`Model.fs`). `LmrAdapters.fs` implements it over LMR and `DkmClrValue`. The tests implement it over System.Reflection and live objects.
+- **func-eval**: the debugger runs code in the debuggee. The RP does not use it for F# shapes: it only reads fields and array elements.
+- **msvsmon**: the remote debugger monitor. It runs the RP for x86 and remote targets. It has no FSharp.Core and cannot read VS settings.
+- **Private compiler**: `dotnet/fsharp` at the commit in `eng/fsharp.commit`, built with its own assembly name and with this repository's assemblies as friends. In `artifacts/compiler`.
+- **Private fsc**: the `fsc` of the same checkout, in `artifacts/fsc`. It compiles code as the user's compiler does.
+- **FCS**: FSharp.Compiler.Service, the F# compiler as a library.
+- **Session**: an `EvaluationSession`. It holds the compiler's imports of all modules loaded in one AppDomain. Debuggee.fs keeps one per AppDomain.
+- **Frame context**: `FrameContext`, what a query needs to know about the frame: method, IL offset, locals, aliases.
+- **Query**, **query assembly**: the assembly that the expression compiler emits. Class `<>x`, method `<>m0` (more methods `<>m1`… for the Locals query). The debugger runs it.
+- **Frame values**: the frame's `this`, parameters and locals, given to a query method as its arguments and leading locals.
+- **Placeholder**: a call in the typed tree that stands for an IL instruction that F# cannot check. It becomes that instruction after code generation (`replaceFieldPlaceholder`, `replaceVariableAddress`, `replaceAnonymousFieldStore`).
+- **Hoisted variable**: a local that a state machine (`task`, `seq`) keeps in a field across a suspension.
+- **Plumbing**: compiler fields and parameters of a closure or state machine that are not user variables. They are hidden.
+- **`[compiler generated]` row**: one collapsed Locals row for compiler temporaries (`matchValue`, `_arg1`…). Expressions can still name them.
+- **Full name**: the F# expression for a row, used by Add Watch and value edits. See `FSharpValues.FullNames`.
+- **Alias**: a debugger pseudo-variable: `$exception`, `$ReturnValue`, `$1` (object ID), or an Immediate-window variable.
+- **Warm-up**: work started early to hide latency. The compiler warm-up runs when FSharp.Core loads. The session build runs at the first break.
+- **Exp instance**: the experimental Visual Studio instance (`/rootSuffix Exp`) that the `eng/` scripts deploy to.
+- **TestDebuggee**: the F# app in `tests/TestDebuggee` that the live checks debug. "Break 1", "X10" are its named stops.

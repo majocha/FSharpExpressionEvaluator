@@ -361,3 +361,5 @@ MigrationBackup/
 
 # Fody - auto-generated XML schema
 FodyWeavers.xsd
+# Session notes of the lode (lode/tmp/handover.md and scratch files)
+lode/tmp/

@@ -331,10 +331,7 @@ let private isUnionWithFields (v: IValue) =
     not v.IsNull
     && not (isError v)
     && match shape v.Type with
-       | UnionShape u ->
-           match unionCase u v with
-           | Some c -> not (unionCaseFields v.Type c).IsEmpty
-           | None -> false
+       | UnionShape u -> unionCase u v |> Option.exists (fun c -> not (unionCaseFields v.Type c).IsEmpty)
        | RecordShape FSharpException -> not (recordFields v.Type).IsEmpty
        | _ -> false
 
@@ -523,6 +520,13 @@ module FullNames =
 
     let index (parent: string) (i: int) = $"{parenthesize parent}[{i}]"
 
+    /// The pattern that binds element `index` of `count` by position: `x`, `(_, x)`.
+    let private positional (index: int) (count: int) =
+        if count = 1 then
+            "x"
+        else
+            "(" + String.Join(", ", [ for i in 0 .. count - 1 -> if i = index then "x" else "_" ]) + ")"
+
     /// A field of a union case value. F# code can't name a union case field as a member, so this
     /// is a match on the case that binds the field by position. The case is qualified, so that a
     /// case of the same name in the frame's scope doesn't take its place: by the union's source path
@@ -538,24 +542,12 @@ module FullNames =
                 sourcePathExpression union.Type
 
         let casePath = $"{unionPath}.{fsharpIdent case.Name}"
-
-        let pattern =
-            if count = 1 then
-                "x"
-            else
-                "(" + String.Join(", ", [ for i in 0 .. count - 1 -> if i = index then "x" else "_" ]) + ")"
+        let pattern = positional index count
 
         let otherCases =
             if union.Cases.Length > 1 then $" | _ -> failwith \"not {case.Name}\"" else ""
 
         $"(match {parent} with {casePath} {pattern} -> x{otherCases})"
-
-    /// The pattern that binds element `index` of `count` by position: `x`, `(_, x)`.
-    let private positional (index: int) (count: int) =
-        if count = 1 then
-            "x"
-        else
-            "(" + String.Join(", ", [ for i in 0 .. count - 1 -> if i = index then "x" else "_" ]) + ")"
 
     /// A field of an F# exception: a match on the exception's pattern, as for union cases, since a
     /// value typed `exn` has no such member. The pattern takes an `exn`, and the value may be typed
@@ -753,10 +745,7 @@ let hasChildren (v: IValue) =
        | ListShape _ -> not (v.Field "tail").IsNull
        | ArrayShape _ -> v.ArrayLength > 0
        | TupleShape _ -> true
-       | UnionShape u ->
-           match unionCase u v with
-           | Some case -> not (unionCaseFields v.Type case).IsEmpty
-           | None -> false
+       | UnionShape u -> unionCase u v |> Option.exists (fun c -> not (unionCaseFields v.Type c).IsEmpty)
        | RecordShape _ -> not (recordFields v.Type).IsEmpty
        | FunctionShape -> not (closureFields v.Type).IsEmpty
        | MapShape

@@ -150,7 +150,7 @@ let private plumbingParameterName = "<>next"
 let private queryFileName = "<>x.fs"
 
 /// Placeholder methods of `<>x` standing for loads and stores of fields of compiler-generated
-/// classes until code is generated (see `replaceFieldPlaceholders`): `<>ldfld0`, `<>stfld1`, ...
+/// classes until code is generated (see `replaceFieldPlaceholder`): `<>ldfld0`, `<>stfld1`, ...
 let private fieldPlaceholderName load (n: int) =
     if load then $"<>ldfld{n}" else $"<>stfld{n}"
 
@@ -1420,34 +1420,36 @@ let private parametersToFrameLocals (frameLocalSignature: ILLocals) (slots: int 
 
     (mapILBody shiftLocals md).With(parameters = List.take ownParameters md.Parameters)
 
-/// Replaces the calls to field placeholders in a generated type (and its nested types, e.g. a
-/// lambda's closure) with the field loads and stores they stand for. Until then the fields of
-/// compiler-generated classes stay out of the typed tree: those classes are not in their assembly's
-/// F# signature, so the compiler could not import them to check the fields' accessibility. A call
-/// takes the owner (and the value) and returns the value (or nothing), as the instruction does.
-let rec private replaceFieldPlaceholders (fields: Collections.Generic.IReadOnlyDictionary<string, ILInstr>) (td: ILTypeDef) =
-    let replace instr =
-        match instr with
-        | I_call(_, mspec, _) when mspec.MethodRef.DeclaringTypeRef.Name = QueryTypeName ->
-            match fields.TryGetValue mspec.Name with
-            | true, field -> field
-            | _ -> instr
-        | _ -> instr
-
+/// A type (and its nested types, e.g. a lambda's closure) with each instruction of its methods
+/// changed by `f`.
+let rec private mapILInstrs (f: ILInstr -> ILInstr) (td: ILTypeDef) =
     let methods =
         td.Methods.AsList()
         |> List.map (mapILBody (fun body ->
             { body with
-                Code = { body.Code with Instrs = Array.map replace body.Code.Instrs }
+                Code = { body.Code with Instrs = Array.map f body.Code.Instrs }
             }))
 
     td.With(
         methods = mkILMethods methods,
-        nestedTypes = mkILTypeDefs (td.NestedTypes.AsList() |> List.map (replaceFieldPlaceholders fields))
+        nestedTypes = mkILTypeDefs (td.NestedTypes.AsList() |> List.map (mapILInstrs f))
     )
 
+/// Replaces a call to a field placeholder with the field load or store it stands for. Until then
+/// the fields of compiler-generated classes stay out of the typed tree: those classes are not in
+/// their assembly's F# signature, so the compiler could not import them to check the fields'
+/// accessibility. A call takes the owner (and the value) and returns the value (or nothing), as
+/// the instruction does.
+let private replaceFieldPlaceholder (fields: Collections.Generic.IReadOnlyDictionary<string, ILInstr>) instr =
+    match instr with
+    | I_call(_, mspec, _) when mspec.MethodRef.DeclaringTypeRef.Name = QueryTypeName ->
+        match fields.TryGetValue mspec.Name with
+        | true, field -> field
+        | _ -> instr
+    | _ -> instr
+
 /// The placeholder of `GetVariableAddress<T>` in the typed tree: a generic method of FSharp.Core's
-/// `Operators` module, which `replaceVariableAddresses` turns into the debugger's intrinsic once code
+/// `Operators` module, which `replaceVariableAddress` turns into the debugger's intrinsic once code
 /// is generated. The intrinsics' own type can't be in the typed tree: in a generic frame the
 /// post-inference checks run again, and they import the declaring type of a generic IL call
 /// (FS1108, as the session doesn't have the intrinsics assembly). An F# module is skipped there.
@@ -1456,63 +1458,37 @@ let private variableAddressPlaceholder = "<>GetVariableAddress"
 
 /// The placeholder of a store to a field of an anonymous record, in the typed tree: a generic method
 /// of FSharp.Core's `Operators` module, over the record's field types, which takes the record and
-/// the value. The method's name ends with the field's name. `replaceAnonymousFieldStores` turns it
+/// the value. The method's name ends with the field's name. `replaceAnonymousFieldStore` turns it
 /// into the `stfld` once code is generated. Until then the anonymous record's class stays out of
 /// field instructions: the optimizer imports the declaring type of a field it sees (to check for
 /// protected fields), and the class is not an entity of its assembly's F# signature.
 let private anonymousFieldStorePlaceholder = "<>StoreAnonymousField:"
 
-/// Replaces the placeholders of anonymous record field stores with the stores. The record's type
+/// Replaces the placeholder of an anonymous record field store with the store. The record's type
 /// is the first argument's, with the call's type arguments, and the field is of the type parameter
 /// that the value's type names.
-let rec private replaceAnonymousFieldStores (td: ILTypeDef) =
-    let replace instr =
-        match instr with
-        | I_call(_, mspec, _) when mspec.Name.StartsWith anonymousFieldStorePlaceholder ->
-            match mspec.MethodRef.ArgTypes with
-            | [ recordType; ILType.TypeVar n ] ->
-                let declaringType = mkILBoxedTy recordType.TypeRef mspec.GenericArgs
-                let name = mspec.Name.Substring anonymousFieldStorePlaceholder.Length
-                I_stfld(Aligned, Nonvolatile, mkILFieldSpecInTy (declaringType, name, ILType.TypeVar n))
-            | _ -> instr
+let private replaceAnonymousFieldStore instr =
+    match instr with
+    | I_call(_, mspec, _) when mspec.Name.StartsWith anonymousFieldStorePlaceholder ->
+        match mspec.MethodRef.ArgTypes with
+        | [ recordType; ILType.TypeVar n ] ->
+            let declaringType = mkILBoxedTy recordType.TypeRef mspec.GenericArgs
+            let name = mspec.Name.Substring anonymousFieldStorePlaceholder.Length
+            I_stfld(Aligned, Nonvolatile, mkILFieldSpecInTy (declaringType, name, ILType.TypeVar n))
         | _ -> instr
+    | _ -> instr
 
-    let methods =
-        td.Methods.AsList()
-        |> List.map (mapILBody (fun body ->
-            { body with
-                Code = { body.Code with Instrs = Array.map replace body.Code.Instrs }
-            }))
+/// Replaces the placeholder of `GetVariableAddress<T>` with a call to the debugger's intrinsic.
+let private replaceVariableAddress (intrinsics: ILType) instr =
+    match instr with
+    | I_call(tail, mspec, varargs) when mspec.Name = variableAddressPlaceholder ->
+        let placeholder = mspec.MethodRef
 
-    td.With(
-        methods = mkILMethods methods,
-        nestedTypes = mkILTypeDefs (td.NestedTypes.AsList() |> List.map replaceAnonymousFieldStores)
-    )
+        let methodRef =
+            mkILMethRef (intrinsics.TypeRef, ILCallingConv.Static, "GetVariableAddress", 1, placeholder.ArgTypes, placeholder.ReturnType)
 
-/// Replaces the placeholders of `GetVariableAddress<T>` with calls to the debugger's intrinsic.
-let rec private replaceVariableAddresses (intrinsics: ILType) (td: ILTypeDef) =
-    let replace instr =
-        match instr with
-        | I_call(tail, mspec, varargs) when mspec.Name = variableAddressPlaceholder ->
-            let placeholder = mspec.MethodRef
-
-            let methodRef =
-                mkILMethRef (intrinsics.TypeRef, ILCallingConv.Static, "GetVariableAddress", 1, placeholder.ArgTypes, placeholder.ReturnType)
-
-            I_call(tail, mkILMethSpecForMethRefInTy (methodRef, intrinsics, mspec.GenericArgs), varargs)
-        | _ -> instr
-
-    let methods =
-        td.Methods.AsList()
-        |> List.map (mapILBody (fun body ->
-            { body with
-                Code = { body.Code with Instrs = Array.map replace body.Code.Instrs }
-            }))
-
-    td.With(
-        methods = mkILMethods methods,
-        nestedTypes = mkILTypeDefs (td.NestedTypes.AsList() |> List.map (replaceVariableAddresses intrinsics))
-    )
+        I_call(tail, mkILMethSpecForMethRefInTy (methodRef, intrinsics, mspec.GenericArgs), varargs)
+    | _ -> instr
 
 /// `IgnoresAccessChecksToAttribute` (defined in the query assembly, as the runtime expects) applied
 /// for the debuggee's assemblies. The debugger's IL interpreter ignores accessibility; this lets
@@ -1725,6 +1701,21 @@ let private warmUpParser () =
         ))
     |> Result.isOk
 
+/// The module of a query assembly, with the given types.
+let private queryModule (typeDefs: ILTypeDef list) =
+    mkILSimpleModule
+        QueryTypeName
+        (QueryTypeName + ".dll")
+        true
+        (4, 0)
+        false
+        (mkILTypeDefs typeDefs)
+        None
+        None
+        0x0
+        (mkILExportedTypes [])
+        ""
+
 /// Writes a small assembly, for the JIT. The IL writer needs no imports, so this can run while a
 /// session imports.
 let private warmUpWriter () =
@@ -1758,22 +1749,8 @@ let private warmUpWriter () =
              emptyILCustomAttrs,
              ILTypeInit.BeforeField)
 
-    let ilModule =
-        mkILSimpleModule
-            QueryTypeName
-            (QueryTypeName + ".dll")
-            true
-            (4, 0)
-            false
-            (mkILTypeDefs [ typeDef ])
-            None
-            None
-            0x0
-            (mkILExportedTypes [])
-            ""
-
     let options = writerOptions ilg AbstractIL.ILPdbWriter.HashAlgorithm.Sha256 Internal.Utilities.PathMap.empty
-    (fst (WriteILBinaryInMemory(options, ilModule, id))).Length > 0
+    (fst (WriteILBinaryInMemory(options, queryModule [ typeDef ], id))).Length > 0
 
 /// The core library the queries reference, as the debuggee's runtime has it: System.Runtime on .NET
 /// (Core), mscorlib on .NET Framework. A .NET Framework process doesn't load the System.Runtime facade,
@@ -2645,7 +2622,7 @@ type EvaluationSession
                 | _ -> None
 
             // Loads and stores of fields of generated types, by the name of the placeholder method
-            // standing for them (`replaceFieldPlaceholders`).
+            // standing for them (`replaceFieldPlaceholder`).
             let fieldPlaceholders = Collections.Generic.Dictionary<string, ILInstr>()
 
             let fieldAccess load (field: ILFieldSpec) (ownerType: ILType) =
@@ -2918,7 +2895,7 @@ type EvaluationSession
                     None
 
             // `GetVariableAddress<T>(name)`: the address of a variable of the debugger, a `T&`; a
-            // placeholder until code is generated (`replaceVariableAddresses`).
+            // placeholder until code is generated (`replaceVariableAddress`).
             let variableAddress m (ty: TType) (name: string) =
                 // The intrinsics' type, which the placeholder becomes.
                 intrinsics.Force() |> ignore
@@ -3052,19 +3029,27 @@ type EvaluationSession
                 else
                     None
 
+            // What `v` stands for, among values paired with their contents (`byrefContents`, ref cells).
+            let contentsOf (contents: (Val * ReplacedVariable) list) (v: Val) =
+                contents |> List.tryPick (fun (owner, c) -> if valEq owner v then Some c else None)
+
+            // The variable that names `v` in the query: its contents' variable, when it has contents.
+            let scopedVal contents v =
+                contentsOf contents v |> Option.map _.Var |> Option.defaultValue v
+
+            // A Locals row's name, type and read for `v`: those of its contents, when it has contents.
+            let localsRow contents (v: Val) =
+                match contentsOf contents v with
+                | Some c -> c.Var.LogicalName, c.Var.Type, c.Read
+                | None -> v.LogicalName, v.Type, (fun m -> exprForVal m v)
+
             let parameterContents =
                 thisVal @ parameterVals
                 |> List.choose (fun v -> byrefContents v |> Option.map (fun c -> v, c))
 
             // `this` and the parameters as expressions name them.
             let scopedThis, scopedParameters =
-                let scoped (vals: Val list) =
-                    vals
-                    |> List.map (fun v ->
-                        parameterContents
-                        |> List.tryPick (fun (p, contents) -> if valEq p v then Some contents.Var else None)
-                        |> Option.defaultValue v)
-
+                let scoped = List.map (scopedVal parameterContents)
                 scoped thisVal, scoped parameterVals
 
             // The frame's locals, typed from its own local signature: decoded from the module's
@@ -3119,12 +3104,7 @@ type EvaluationSession
                                 Write = Some(fun m value -> mkRefCellSet g m ty (exprForVal m cell) value)
                             }))
 
-            let scopedLocals =
-                localVals
-                |> List.map (fun v ->
-                    contentsVariables
-                    |> List.tryPick (fun (cell, contents) -> if valEq cell v then Some contents.Var else None)
-                    |> Option.defaultValue v)
+            let scopedLocals = localVals |> List.map (scopedVal contentsVariables)
 
             // The frame's variables the Locals window shows, outermost first, each with its type and
             // read: the parameters, a generated frame's own fields (a closure's captured values, a
@@ -3156,10 +3136,7 @@ type EvaluationSession
                             || isTuplePiece v.LogicalName
                             || v.LogicalName = plumbingParameterName
                         ))
-                    |> List.map (fun v ->
-                        match parameterContents |> List.tryFind (fun (p, _) -> valEq p v) with
-                        | Some(_, contents) -> contents.Var.LogicalName, contents.Var.Type, contents.Read
-                        | None -> v.LogicalName, v.Type, (fun m -> exprForVal m v))
+                    |> List.map (localsRow parameterContents)
 
                 // Each with where its scope starts, and whether it is a field.
                 let fields =
@@ -3175,12 +3152,7 @@ type EvaluationSession
                 let locals =
                     List.zip typedLocals localVals
                     |> List.filter (fun (_, v) -> not (isHiddenLocalName v.LogicalName))
-                    |> List.map (fun ((l, _), local) ->
-                        l.Start,
-                        false,
-                        match contentsVariables |> List.tryFind (fun (cell, _) -> valEq cell local) with
-                        | Some(_, contents) -> contents.Var.LogicalName, contents.Var.Type, contents.Read
-                        | None -> local.LogicalName, local.Type, (fun m -> exprForVal m local))
+                    |> List.map (fun ((l, _), local) -> l.Start, false, localsRow contentsVariables local)
 
                 // In a state machine the hoisted variables and the locals are of the same scopes:
                 // the one bound later is the inner one. A variable can be both, a local copied to its
@@ -3772,11 +3744,14 @@ type EvaluationSession
 
                         md.With(genericParams = List.skip classTyparCount md.GenericParams)
 
+                    let replacePlaceholders =
+                        replaceFieldPlaceholder fieldPlaceholders
+                        >> replaceAnonymousFieldStore
+                        >> (if intrinsics.IsValueCreated then replaceVariableAddress intrinsics.Value else id)
+
                     let queryTypeDefs =
                         codegen.ilTypeDefs
-                        |> List.map (replaceFieldPlaceholders fieldPlaceholders)
-                        |> List.map replaceAnonymousFieldStores
-                        |> List.map (if intrinsics.IsValueCreated then replaceVariableAddresses intrinsics.Value else id)
+                        |> List.map (mapILInstrs replacePlaceholders)
                         |> List.map (fun td ->
                             if td.Name <> QueryTypeName then
                                 td
@@ -3809,18 +3784,7 @@ type EvaluationSession
                     let ilModule =
                         let ignoresAccessChecks = ignoresAccessChecksTo g [ frame.AssemblyName ]
 
-                        mkILSimpleModule
-                            QueryTypeName
-                            (QueryTypeName + ".dll")
-                            true
-                            (4, 0)
-                            false
-                            (mkILTypeDefs (fst ignoresAccessChecks :: queryTypeDefs @ embeddedTypeDefs))
-                            None
-                            None
-                            0x0
-                            (mkILExportedTypes [])
-                            ""
+                        queryModule (fst ignoresAccessChecks :: queryTypeDefs @ embeddedTypeDefs)
                         |> fun ilModule ->
                             let manifest = ilModule.ManifestOfAssembly
 

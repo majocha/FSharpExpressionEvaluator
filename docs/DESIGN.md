@@ -2458,7 +2458,7 @@ assignments in F# frames, live in VS.
         typed tree calls a placeholder, `<>GetVariableAddress<T>` on
         FSharp.Core's `Operators` (an F# module, which the checks skip), and
         the generated IL is rewritten to the intrinsic
-        (`replaceVariableAddresses`), as field placeholders are. The query has a side effect and a
+        (`replaceVariableAddress`), as field placeholders are. The query has a side effect and a
       read-only result.
     - **Custom type info.** The payload (`FSharpTypes.Variable`, its own
       payload id) says whether the variable is `mutable`, and its F# type.
@@ -2832,7 +2832,7 @@ assignments in F# frames, live in VS.
       class is not an entity of its assembly's F# signature (FS0193). So the
       store is a call to a placeholder, `Operators.<>StoreAnonymousField:Count@`,
       generic over the field types. After code generation,
-      `replaceAnonymousFieldStores` makes it the `stfld`, on the class with
+      `replaceAnonymousFieldStore` makes it the `stfld`, on the class with
       the call's type arguments. This is the method of `GetVariableAddress`
       (item 31).
     - **Result provider.** The fields of an anonymous record are editable

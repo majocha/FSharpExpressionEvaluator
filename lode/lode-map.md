@@ -25,6 +25,8 @@ find the file for a topic before you search the code.
   closures, state machines, ref cells, byrefs, shadowed variables, temporaries.
 - [expression-compiler/sessions-and-performance.md](expression-compiler/sessions-and-performance.md):
   session lifetime, timeouts, warm-ups, measured times.
+- [immediate-window/summary.md](immediate-window/summary.md): syntax colors of F# input in the
+  Immediate window.
 - [frame-decoder/summary.md](frame-decoder/summary.md): call stack and breakpoint names.
 
 ## Plans

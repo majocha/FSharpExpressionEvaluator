@@ -67,6 +67,8 @@ let mutable total = List.sum xs        6
 total <- total + 10
 ```
 
+The Immediate window shows F# input in the colors of the text editor.
+
 Expressions must be F#. The extension does not accept C# format specifiers such as `x, h`.
 Use the **Hexadecimal Display** command for hexadecimal values.
 

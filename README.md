@@ -112,6 +112,8 @@ total <- total + 10
 digits <- []                           error FS0027: This value is not mutable...
 ```
 
+The window shows F# input in the colors of the text editor. Results and C# input have no colors.
+
 A variable is listed in Locals, where its row can be edited. A value whose type the statement
 itself defines (`let r = {| A = 1 |}`) is declared as `obj`, and the statement says so.
 
@@ -178,7 +180,7 @@ says F#; C# and VB frames are untouched.
 |---|---|---|
 | `FSharp.ExpressionEvaluator.ResultProvider` (`netstandard2.0`) | `IDkmClrResultProvider` | devenv, and msvsmon for remote or x86 targets |
 | `FSharp.ExpressionEvaluator.ExpressionCompiler` (`net48`) | `IDkmClrExpressionCompiler`, `IDkmLanguageFrameDecoder`, `IDkmLanguageInstructionDecoder` | devenv |
-| `FSharp.ExpressionEvaluator.Vsix` | packaging, and a package for the on/off option | devenv |
+| `FSharp.ExpressionEvaluator.Vsix` | packaging, a package for the on/off option, and the colors of the Immediate window | devenv |
 
 When a value is not an F# shape, or a frame can't be named, the call is passed to the next
 implementer: the C# evaluator.

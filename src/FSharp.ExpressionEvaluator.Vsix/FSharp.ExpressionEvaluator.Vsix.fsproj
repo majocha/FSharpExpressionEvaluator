@@ -28,6 +28,8 @@
   <ItemGroup>
     <Compile Include="..\Shared\Log.fs" Link="Shared\Log.fs" />
     <Compile Include="..\Shared\Settings.fs" Link="Shared\Settings.fs" />
+    <Compile Include="InputColors.fs" />
+    <Compile Include="ImmediateWindow.fs" />
     <Compile Include="Package.fs" />
   </ItemGroup>
 
@@ -53,6 +55,14 @@
     <PackageReference Include="FSharp.Core" GeneratePathProperty="true" />
     <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" PrivateAssets="all" />
     <PackageReference Include="Microsoft.VisualStudio.SDK" ExcludeAssets="runtime" />
+    <Reference Include="System.ComponentModel.Composition" />
+    <!-- Its tokenizer colors the Immediate window. The Content item below puts it in the VSIX. -->
+    <Reference Include="FSharp.ExpressionEvaluator.Compiler">
+      <HintPath>..\..\artifacts\compiler\FSharp.ExpressionEvaluator.Compiler.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="PresentationCore" />
+    <Reference Include="WindowsBase" />
     <Reference Include="System.Windows.Forms" />
     <PackageReference Include="Microsoft.VSSDK.BuildTools" PrivateAssets="all" />
   </ItemGroup>

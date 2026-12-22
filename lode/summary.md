@@ -14,6 +14,10 @@ There are three components (see [lode-map.md](lode-map.md)):
 | Frame and instruction decoder: call stack names | `ExpressionCompiler` (`net48`) | devenv | only for F# signature types, when a session exists |
 | Expression compiler: expressions, assignments, Locals query | `ExpressionCompiler` (`net48`) | devenv | yes |
 
+The VSIX assembly also colors F# input in the Immediate window
+([immediate-window/summary.md](immediate-window/summary.md)). It is an editor (MEF) component and
+does not use Concord.
+
 The expression compiler uses a private build of an unmodified `dotnet/fsharp` compiler
 (`FSharp.ExpressionEvaluator.Compiler.dll`) through its internals. It builds the typed tree of a
 query method over the frame, and the debugger runs that method in its IL interpreter.

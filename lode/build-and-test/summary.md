@@ -42,7 +42,7 @@ Reasons:
 | Project | Target | What it tests |
 |---|---|---|
 | `tests/FSharp.ExpressionEvaluator.ResultProvider.Tests` | net11.0 | Previews, type names, children and full names over live values, through `ReflectionAdapter.fs` (an `IType`/`IValue` over System.Reflection). Fast. |
-| `tests/FSharp.ExpressionEvaluator.ExpressionCompiler.Tests` | net11.0 | Frame names (`MethodNameTests.fs`) and the expression compiler (`EvaluationTests.fs`). The test assembly is its own debuggee: a test makes a session from the loaded modules, compiles a query in a frame of a fixture method, and runs it. About 35 seconds. |
+| `tests/FSharp.ExpressionEvaluator.ExpressionCompiler.Tests` | net11.0 | Frame names (`MethodNameTests.fs`), the expression compiler (`EvaluationTests.fs`) and the colors of Immediate-window input (`InputColorsTests.fs`). The test assembly is its own debuggee: a test makes a session from the loaded modules, compiles a query in a frame of a fixture method, and runs it. About 35 seconds. |
 | `tests/TestDebuggee` | net11.0 (x64), net48 (x86) | Not a test project. The app that the live checks debug. |
 
 Fixture code for the compiler tests is in `EvalFixtures` (top of `EvaluationTests.fs`),

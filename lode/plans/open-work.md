@@ -41,9 +41,8 @@ When the compiler writes them, the EE should use them and keep the heuristics as
 - Format specifiers other than `raw`, `results` and `dynamic` have no F# syntax. If they become
   necessary, the preferred option is a `$` pseudo-function (`xs |> $hex`).
 
-- `Test-Debugger.ps1`, run "frame shapes", fails at break 4. The Locals rows show `System.Span<int>`
-  and `System.ReadOnlySpan<char>`, and the checks expect `Span<int>` and `ReadOnlySpan<char>`. On
-  net48, `span[0]` also does not evaluate.
+- On .NET Framework, the debugger cannot run some methods of a `Span<T>` over an array (`span[0]`,
+  `span.ToArray()`). C# has the same limit. The query compiles, so the EE cannot correct this.
 - A session needs FSharp.Core. Before the program loads it, a remote debuggee, a single-file app or
   a `--standalone` program gets a message instead of values for expressions.
 

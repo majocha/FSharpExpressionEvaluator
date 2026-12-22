@@ -55,6 +55,8 @@ flowchart TD
   fields of a reference anonymous record.
 - The expression compiler sends the F# type of a result as custom type info
   (`FSharpTypes.TypeInfo`). The RP uses it for the Type column (`float<m>`, abbreviations).
+- It sends the F# type only when that type says more than the CLR type. Other types show their full
+  path, also when the frame opens the namespace: `System.Span<int>`, not `Span<int>`.
 
 ## Tests
 

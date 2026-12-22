@@ -202,7 +202,10 @@ $runs = @(
                 '3: this.Low + extra => 4'
                 # A Span and a ReadOnlySpan: the rows, and expressions on them.
                 '4: span.Length => 3'
-                '4: span[0] => 10'
+                # Expected error on .NET Framework: the debugger cannot run the indexer of a Span over an
+                # array there. C# gives the same error.
+                $(if ($Target -eq 'net48') { '4: span[0] => !error' } else { '4: span[0] => 10' })
+                "4: text[0] => 'h'"
                 '4: text.Length => 5'
                 '4: count + 1 => 9'
                 '5: distance * factor => 6.0'
@@ -222,7 +225,7 @@ $runs = @(
             )
             # The unit of a measure parameter is erased at run time: `float<'u>` is the right Type column.
             ExpectType = @('5: distance * factor => float<''u>')
-            ExpectLocalType = @('1: x => int', '1: n => int', '3: this => TestDebuggee.Program.Segment', '4: span => Span<int>', '4: text => ReadOnlySpan<char>', '4: count => int', '5: distance => float<''u>', '8: doubled => int', '10: squared => int', '11: squared => int')
+            ExpectLocalType = @('1: x => int', '1: n => int', '3: this => TestDebuggee.Program.Segment', '4: span => System.Span<int>', '4: text => System.ReadOnlySpan<char>', '4: count => int', '5: distance => float<''u>', '8: doubled => int', '10: squared => int', '11: squared => int')
             ExpectLocalChild = @('3: this / Low => 3')
             ExpectNoLocal = @('8: next', '10: enum', '10: squared (shadowed)', '11: squared (shadowed)', '11: squared0', '11: enum0')
             Expand = @('4: span', '4: text')

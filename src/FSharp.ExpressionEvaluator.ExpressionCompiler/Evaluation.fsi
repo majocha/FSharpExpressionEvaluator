@@ -195,6 +195,10 @@ type EvaluationDiagnostic =
         Range: FSharp.Compiler.Text.range option
     }
 
+/// The modules of a session have no FSharp.Core that the compiler can import: the debuggee has not
+/// loaded it yet, and its file was not found. The message is for the user.
+exception FSharpCoreNotAvailable
+
 /// Type-checking state for one debuggee: imports built once, reused for every expression.
 /// Disposing it releases the copies of the debuggee's modules it holds.
 [<Sealed>]
@@ -202,7 +206,8 @@ type EvaluationSession =
     interface System.IDisposable
 
     /// Creates a session over the modules the debuggee has loaded, read from memory: no file
-    /// of the debuggee needs to exist on this machine.
+    /// of the debuggee needs to exist on this machine. Throws FSharpCoreNotAvailable when they have
+    /// no FSharp.Core: the compiler would take its own, which is not the debuggee's.
     static member Create: modules: DebuggeeModule list -> EvaluationSession
 
     /// Compiles an expression in the context of a frame. The query method takes the frame's

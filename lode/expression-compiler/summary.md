@@ -15,6 +15,7 @@ the frame decoder ([../frame-decoder/summary.md](../frame-decoder/summary.md)).
 | `ReturnValues.fs` | Leaves FSharp.Core's return values out of Locals. |
 | `Phases.fs` | Phase times for the log. |
 | `Evaluation.fsi` / `Evaluation.fs` | The core. `EvaluationSession`: imports of one AppDomain, and `CompileExpression`, `CompileStatement`, `CompileAssignment`, `CompileLocals`. No Concord types. About 3,800 lines. |
+| `ReferencedModules.fs` | The modules that the debuggee references but has not loaded, FSharp.Core included. No Concord. |
 | `SessionBuild.fs` | The state of a session build that a query waits for, with a timeout. |
 | `Debuggee.fs` | Concord to core: reads the AppDomain's modules from debuggee memory, keeps one session per AppDomain (`SessionItem`, a `DkmDataItem`), and makes the `FrameContext`. |
 | `FrameDecoder.fs`, `CompilerWarmUp.fs`, `ExpressionCompiler.fs` | Concord entry points. |
@@ -51,7 +52,9 @@ sequenceDiagram
 ## Errors and fallback
 
 - A user error (FS0039, FS0001…) goes back as `error FSnnnn: message`. It is never sent to C#.
-- An internal compiler failure, or a session that failed to build, chains to C#.
+- An internal compiler failure, or a session that failed to build, chains to C#. One exception: if
+  the debuggee's FSharp.Core is not available, an expression gets an F# message
+  ([sessions-and-performance.md](sessions-and-performance.md)).
 - If the PDB's opens name namespaces that the debuggee has not loaded, the request runs again
   without the opens.
 - A Locals query that fails lists the variables that compile alone, and logs the others.

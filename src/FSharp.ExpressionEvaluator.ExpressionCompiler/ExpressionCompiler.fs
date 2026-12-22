@@ -110,8 +110,10 @@ type ExpressionCompiler() =
 
                 match Debuggee.session expressionTimeout address with
                 | SessionBuild.Building -> Some(Error stillLoading)
+                // Nothing is wrong with the text, and C# would report errors in its F# syntax.
+                | SessionBuild.Failed(FSharpCoreNotAvailable as e) -> Some(Error e.Message)
                 // The build failed for the modules loaded now, and logged why.
-                | SessionBuild.Failed -> None
+                | SessionBuild.Failed _ -> None
                 | SessionBuild.Ready session ->
                     let frame = Debuggee.frame address inspectionContext
 
@@ -148,7 +150,7 @@ type ExpressionCompiler() =
                 match Debuggee.session localsTimeout address with
                 // The C# query if it takes even longer, or if the build failed.
                 | SessionBuild.Building
-                | SessionBuild.Failed -> None
+                | SessionBuild.Failed _ -> None
                 | SessionBuild.Ready session ->
                     let runtime = address.RuntimeInstance
                     let debuggerAliases = Debuggee.aliases address inspectionContext

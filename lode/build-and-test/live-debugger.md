@@ -7,7 +7,7 @@ Windows PowerShell 5.1 (`powershell -File`), not with `pwsh`.
 ## Procedure
 
 1. Build the solution with the private fsc (see [summary.md](summary.md)). This also builds
-   TestDebuggee and the VSIX.
+   the debuggees and the VSIX.
 2. Close the Exp instance if it is open.
 3. Deploy: `powershell -File eng\Deploy-Experimental.ps1 -SkipBuild`.
 4. Check: `powershell -File eng\Test-Debugger.ps1 -Target net11.0`. Do it again with
@@ -22,6 +22,10 @@ each break. Its `-Expect…`, `-Immediate`, `-Assign…`, `-Condition` and `-Tra
 add checks. The README has the table of options. TestDebuggee has three sets of breaks: the
 default set (breaks 1–7), `--frames` (F breaks: lambdas, an inner function, `async`, `seq`) and
 `--shapes` (X breaks: frame shapes such as byrefs and `seq` loops). `Test-Debugger.ps1` runs each.
+
+`-App EarlyDebuggee` attaches to `tests/EarlyDebuggee` instead. Its break 1 comes before the runtime
+loads FSharp.Core. Code that runs before that break must not use FSharp.Core, not even in the same
+method, because the JIT loads it for the whole method.
 
 To add a live check, add the expectation to the matching run in `Test-Debugger.ps1`. If the check
 needs a new stop, add a break to `tests/TestDebuggee/Program.fs`.

@@ -201,6 +201,7 @@ the environment also turns it off.
 | `tests/FSharp.ExpressionEvaluator.ResultProvider.Tests` | Value display against live F# values |
 | `tests/FSharp.ExpressionEvaluator.ExpressionCompiler.Tests` | Frame names from F# fixtures read back through System.Reflection.Metadata; expressions compiled against this assembly as the debuggee |
 | `tests/TestDebuggee` | F# app that stops in a module function, a closure, a member, a generic function, a task and a `function`, plus a loop for a conditional breakpoint and a tracepoint; net11.0 (x64) and net48 (x86) |
+| `tests/EarlyDebuggee` | F# app that stops before the runtime loads FSharp.Core; the same targets |
 | `eng/` | Build the private compiler; install into the Exp instance; drive it through DTE |
 | `docs/DESIGN.md` | Design and milestone results |
 
@@ -272,7 +273,7 @@ To check the deployed evaluator in the live debugger:
 powershell -File eng\Test-Debugger.ps1 -Target net11.0
 ```
 
-`Test-Debugger.ps1` runs `Probe-Debugger.ps1` four times, with expected values. It checks
+`Test-Debugger.ps1` runs `Probe-Debugger.ps1` six times, with expected values. It checks
 watch values, types, Locals rows, full names, Immediate-window variables, assignments, call stack
 names, a conditional breakpoint and a tracepoint, and exits with 1 when a check fails. Use `-Target net48` too. `Probe-Debugger.ps1` takes the same
 checks:
@@ -291,6 +292,7 @@ checks:
 | `-Assign 'name=value'` | an assignment, read back |
 | `-AssignLocal 'break: row [/ child] = value'` | an edit of a Locals row, which compiles an assignment to the row's full name |
 | `-ExpectLog 'text'` | a line in the EE log, such as a call stack name |
+| `-App EarlyDebuggee` | the breaks of `tests\EarlyDebuggee` instead of TestDebuggee's |
 | `-Condition`, `-Tracepoint`, `-ExpectTrace`, `-ExpectEnd` | a conditional breakpoint or a tracepoint on the line marked `// probe: breakpoint` |
 
 The components log to `%FSHARP_EE_LOG%` if set, otherwise to

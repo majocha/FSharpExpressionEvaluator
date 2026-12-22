@@ -3,7 +3,9 @@
 module internal FSharp.ExpressionEvaluator.MetadataTypes
 
 open System
+open System.Collections.Generic
 open System.Collections.Immutable
+open System.Reflection
 open System.Reflection.Metadata
 
 /// A type as written in a signature.
@@ -68,6 +70,45 @@ let embeddedResources (md: MetadataReader) =
             if r.Implementation.IsNil then
                 md.GetString r.Name, int r.Offset
     ]
+
+/// The types that an assembly forwards, by namespace and name, each with the assembly it is in.
+let typeForwarders (md: MetadataReader) =
+    Map.ofList
+        [
+            for h in md.ExportedTypes do
+                let t = md.GetExportedType h
+
+                if t.IsForwarder && t.Implementation.Kind = HandleKind.AssemblyReference then
+                    let target = md.GetAssemblyReference(AssemblyReferenceHandle.op_Explicit t.Implementation)
+                    (md.GetString t.Namespace, md.GetString t.Name), target.GetAssemblyName()
+        ]
+
+/// The assemblies that the types an assembly references are in: those it references, and the ones
+/// they forward these types to (netstandard to mscorlib, System, System.Numerics on .NET Framework;
+/// netstandard to System.Runtime and others, then System.Private.CoreLib, on .NET). Not the whole
+/// framework. `forwardersOf` gives an assembly's `typeForwarders`, or None when it isn't found.
+let assembliesOfReferencedTypes (forwardersOf: AssemblyName -> Map<string * string, AssemblyName> option) (md: MetadataReader) =
+    let found = Dictionary<string, AssemblyName>()
+    let resolved = HashSet<string * (string * string)>()
+
+    let rec resolve (assembly: AssemblyName) typeName =
+        if resolved.Add((assembly.Name, typeName)) then
+            match forwardersOf assembly with
+            | Some forwarders ->
+                if not (found.ContainsKey assembly.Name) then
+                    found.Add(assembly.Name, assembly)
+
+                forwarders.TryFind typeName |> Option.iter (fun target -> resolve target typeName)
+            | None -> ()
+
+    for h in md.TypeReferences do
+        let t = md.GetTypeReference h
+
+        if t.ResolutionScope.Kind = HandleKind.AssemblyReference then
+            let scope = md.GetAssemblyReference(AssemblyReferenceHandle.op_Explicit t.ResolutionScope)
+            resolve (scope.GetAssemblyName()) (md.GetString t.Namespace, md.GetString t.Name)
+
+    List.ofSeq found.Values
 
 /// Decodes attribute arguments; the F# attributes we read take ints, int enums, int arrays or strings.
 type private AttributeTypes() =

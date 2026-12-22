@@ -1,6 +1,7 @@
 <#
 .SYNOPSIS
-  Drives the Exp instance of VS 2026 or later through DTE: attaches to tests\TestDebuggee, and at every
+  Drives the Exp instance of VS 2026 or later through DTE: attaches to tests\TestDebuggee (or to the
+  app that -App names), and at every
   Debugger.Break() reports the frame name, locals and a set of watch expressions.
   With -Expect, -ExpectTrace or -ExpectEnd it also checks what it sees, and exits with 1 when a check
   fails; so does an assignment that fails or doesn't read back. eng\Test-Debugger.ps1 runs the checks.
@@ -10,6 +11,9 @@
 param(
     [ValidateSet('net11.0', 'net48')]
     [string] $Target = 'net11.0',
+    # EarlyDebuggee has two breaks: one before the runtime has loaded FSharp.Core, and one after.
+    [ValidateSet('TestDebuggee', 'EarlyDebuggee')]
+    [string] $App = 'TestDebuggee',
     [string[]] $Expressions = @('point', 'shape', 'someShape', 'map', 'captured', 'count'),
     [int] $Breaks = 5,
     # At these breaks, step over $Steps times and list the locals after each step (return values show there).
@@ -179,8 +183,8 @@ public class RetryMessageFilter : IOleMessageFilter {
 [RetryMessageFilter]::Register()
 
 $root = Split-Path $PSScriptRoot -Parent
-$exe = Join-Path $root "tests\TestDebuggee\bin\Debug\$Target\TestDebuggee.exe"
-if (-not (Test-Path $exe)) { throw "Build tests\TestDebuggee first: $exe" }
+$exe = Join-Path $root "tests\$App\bin\Debug\$Target\$App.exe"
+if (-not (Test-Path $exe)) { throw "Build tests\$App first: $exe" }
 
 $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
 $instance = @(& $vswhere -latest -prerelease -products '*' -version '18.0' -format json | ConvertFrom-Json)[0]
@@ -252,7 +256,7 @@ $watchdog = Start-Process powershell.exe -PassThru -WindowStyle Hidden -Argument
 try {
 
 if ($Reuse) {
-    $debuggee = Get-Process TestDebuggee | Select-Object -First 1
+    $debuggee = Get-Process $App | Select-Object -First 1
 } else {
     if ($dte.Debugger.CurrentMode -ne 1) { $dte.Debugger.TerminateAll() }
     Wait-Until { $dte.Debugger.CurrentMode -eq 1 } 30 'debugger to stop'

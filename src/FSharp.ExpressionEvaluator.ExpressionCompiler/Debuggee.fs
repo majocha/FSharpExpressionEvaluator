@@ -5,7 +5,6 @@ module internal FSharp.ExpressionEvaluator.Debuggee
 open System
 open System.Collections.Immutable
 open System.Diagnostics
-open System.IO
 open System.Reflection
 open System.Reflection.Metadata
 open System.Reflection.Metadata.Ecma335
@@ -155,9 +154,8 @@ let private debuggeeModule (m: DkmClrModuleInstance) =
 
 /// An assembly referenced by the loaded ones but not loaded itself (e.g. the `netstandard` facade a
 /// netstandard FSharp.Core references): its metadata from the debugger, which finds it as the
-/// runtime would. The session can do without it: a blob that is empty or is not an assembly's
-/// metadata gives no module.
-let private referencedModule (appDomain: DkmClrAppDomain) (reference: AssemblyName) =
+/// runtime would. None for a blob that is empty or is not an assembly's metadata.
+let private referencedMetadata (appDomain: DkmClrAppDomain) (reference: AssemblyName) =
     try
         let mutable size = 0u
         let ptr = Phases.time "debugger" (fun () -> appDomain.GetMetaDataBytesPtr(reference.FullName, &size))
@@ -172,14 +170,7 @@ let private referencedModule (appDomain: DkmClrAppDomain) (reference: AssemblyNa
             | Some error ->
                 log $"no metadata for {reference.FullName}: {size} bytes that are not an assembly's metadata ({error})"
                 None
-            | None ->
-                Some
-                    {
-                        // A path that names it but doesn't exist: nothing is read from disk.
-                        FileName = Path.Combine(Path.GetTempPath(), "FSharpExpressionEvaluator", "not-loaded", reference.Name + ".dll")
-                        Image = DebuggeeImage.Metadata(blob, [])
-                        IsOptional = true
-                    }
+            | None -> Some blob
     with e ->
         log $"no metadata for {reference.FullName}: {e.GetType().Name}"
         None
@@ -460,15 +451,10 @@ let private sessionItem (address: DkmClrInstructionAddress) =
         let sw = Stopwatch.StartNew()
         let loaded = modules |> Array.choose debuggeeModule |> List.ofArray
         let readLoaded = sw.ElapsedMilliseconds
-        let loadedNames = loaded |> List.map (fun (_, name, _) -> name) |> set
 
         let referenced, referencedTimes =
             Phases.record (fun () ->
-                loaded
-                |> List.collect (fun (_, _, references) -> references)
-                |> List.filter (fun r -> not (loadedNames.Contains r.Name))
-                |> List.distinctBy _.Name
-                |> List.choose (referencedModule appDomain))
+                loaded |> ReferencedModules.modules (referencedMetadata appDomain))
 
         let debuggeeModules = (loaded |> List.map (fun (m, _, _) -> m)) @ referenced
 

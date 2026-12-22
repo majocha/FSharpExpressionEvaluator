@@ -1838,6 +1838,13 @@ type private ReplacedVariable =
         Write: (range -> Expr -> Expr) option
     }
 
+exception FSharpCoreNotAvailable with
+    override _.Message =
+        "F# EE: the program has not loaded FSharp.Core yet, and its FSharp.Core.dll was not found. Evaluate again after the program uses FSharp.Core."
+
+let private isFSharpCore (path: string) =
+    String.Equals(Path.GetFileName path, "FSharp.Core.dll", StringComparison.OrdinalIgnoreCase)
+
 [<Sealed>]
 type EvaluationSession
     (
@@ -1917,6 +1924,10 @@ type EvaluationSession
                 else
                     true)
 
+        // Without a reference to FSharp.Core, the compiler takes the copy beside it: devenv's.
+        if not (images |> List.exists (fun (m, _) -> isFSharpCore m.FileName)) then
+            raise FSharpCoreNotAvailable
+
         try
             EvaluationSession.Build images
         with e when images |> List.exists (fun (m, _) -> m.IsOptional) ->
@@ -1929,7 +1940,7 @@ type EvaluationSession
 
         let fsharpCore =
             files
-            |> List.tryFind (fun file -> String.Equals(Path.GetFileName file, "FSharp.Core.dll", StringComparison.OrdinalIgnoreCase))
+            |> List.tryFind isFSharpCore
 
         let binariesDir =
             match fsharpCore with
@@ -2246,7 +2257,7 @@ type EvaluationSession
             (new PEReader(ImmutableArray.Create<byte>(image))).GetMetadataReader()
 
         // The runtime's assemblies by simple name, each with its type forwarders.
-        let runtime = Collections.Generic.Dictionary<string, (string * byte[] * Map<string * string, string>) option>()
+        let runtime = Collections.Generic.Dictionary<string, (string * byte[] * Map<string * string, Reflection.AssemblyName>) option>()
 
         let runtimeAssembly name =
             match runtime.TryGetValue name with
@@ -2257,51 +2268,21 @@ type EvaluationSession
                 let a =
                     if File.Exists path then
                         let image = File.ReadAllBytes path
-                        let md = metadata image
-
-                        let forwarders =
-                            Map.ofList
-                                [
-                                    for h in md.ExportedTypes do
-                                        let t = md.GetExportedType h
-
-                                        if t.IsForwarder && t.Implementation.Kind = HandleKind.AssemblyReference then
-                                            let target = md.GetAssemblyReference(AssemblyReferenceHandle.op_Explicit t.Implementation)
-                                            (md.GetString t.Namespace, md.GetString t.Name), md.GetString target.Name
-                                ]
-
-                        Some(path, image, forwarders)
+                        Some(path, image, MetadataTypes.typeForwarders (metadata image))
                     else
                         None
 
                 runtime[name] <- a
                 a
 
-        // The assemblies FSharp.Core's types are in: those it references, and the ones they forward
-        // its types to (netstandard to mscorlib, System, System.Numerics on .NET Framework;
-        // netstandard to System.Runtime and others, then System.Private.CoreLib, on .NET). Not the
-        // whole runtime, whose imports would take as long as the debuggee's.
-        let needed = Collections.Generic.HashSet<string>()
-
-        let rec resolve name typeName =
-            match runtimeAssembly name with
-            | Some(_, _, forwarders) ->
-                needed.Add name |> ignore
-
-                match forwarders.TryFind typeName with
-                | Some target -> resolve target typeName
-                | None -> ()
-            | None -> ()
-
         let fsharpCoreImage = File.ReadAllBytes fsharpCore
         let md = metadata fsharpCoreImage
 
-        for h in md.TypeReferences do
-            let t = md.GetTypeReference h
-
-            if t.ResolutionScope.Kind = HandleKind.AssemblyReference then
-                let scope = md.GetAssemblyReference(AssemblyReferenceHandle.op_Explicit t.ResolutionScope)
-                resolve (md.GetString scope.Name) (md.GetString t.Namespace, md.GetString t.Name)
+        // Not the whole runtime, whose imports would take as long as the debuggee's.
+        let needed =
+            md
+            |> MetadataTypes.assembliesOfReferencedTypes (fun assembly ->
+                runtimeAssembly assembly.Name |> Option.map (fun (_, _, forwarders) -> forwarders))
 
         let modules =
             {
@@ -2310,8 +2291,8 @@ type EvaluationSession
                 IsOptional = false
             }
             :: [
-                for name in needed do
-                    match runtime[name] with
+                for assembly in needed do
+                    match runtime[assembly.Name] with
                     | Some(path, image, _) ->
                         {
                             FileName = path

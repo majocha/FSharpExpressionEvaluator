@@ -23,6 +23,7 @@
     <Compile Include="Phases.fs" />
     <Compile Include="Evaluation.fsi" />
     <Compile Include="Evaluation.fs" />
+    <Compile Include="ReferencedModules.fs" />
     <Compile Include="SessionBuild.fs" />
     <Compile Include="Debuggee.fs" />
     <Compile Include="FrameDecoder.fs" />

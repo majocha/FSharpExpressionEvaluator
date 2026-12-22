@@ -21,6 +21,7 @@
     <Compile Include="..\..\src\FSharp.ExpressionEvaluator.ExpressionCompiler\Phases.fs" Link="Core\Phases.fs" />
     <Compile Include="..\..\src\FSharp.ExpressionEvaluator.ExpressionCompiler\Evaluation.fsi" Link="Core\Evaluation.fsi" />
     <Compile Include="..\..\src\FSharp.ExpressionEvaluator.ExpressionCompiler\Evaluation.fs" Link="Core\Evaluation.fs" />
+    <Compile Include="..\..\src\FSharp.ExpressionEvaluator.ExpressionCompiler\ReferencedModules.fs" Link="Core\ReferencedModules.fs" />
     <Compile Include="..\..\src\FSharp.ExpressionEvaluator.ExpressionCompiler\SessionBuild.fs" Link="Core\SessionBuild.fs" />
     <Compile Include="..\..\src\FSharp.ExpressionEvaluator.Vsix\InputColors.fs" Link="Core\InputColors.fs" />
     <Compile Include="Fixtures.fs" />

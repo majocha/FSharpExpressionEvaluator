@@ -616,12 +616,108 @@ let ``a metadata blob is checked before it becomes a module`` () =
     | DebuggeeImage.Metadata(metadata, _) -> Assert.Equal(None, assemblyMetadataError metadata)
     | DebuggeeImage.PE _ -> failwith "metadata expected"
 
+/// A process that stops before it uses FSharp.Core: the few runtime assemblies it has loaded and this
+/// assembly, and the modules found for what they reference. The debugger gives the metadata of a
+/// not-loaded assembly, without its F# resources. This assembly claims to be in `directory`, which is
+/// where FSharp.Core's file is looked for.
+let private modulesWithoutFSharpCore directory =
+    let runtimeDir = Path.GetDirectoryName(typeof<obj>.Assembly.Location)
+    let self = Assembly.GetExecutingAssembly().Location
+
+    let loaded =
+        [ for name in [ "System.Private.CoreLib"; "System.Runtime" ] -> Path.Combine(runtimeDir, name + ".dll") ]
+        @ [ self ]
+
+    let references (path: string) =
+        use pe = new System.Reflection.PortableExecutable.PEReader(File.OpenRead path)
+        let md = pe.GetMetadataReader()
+        [ for h in md.AssemblyReferences -> (md.GetAssemblyReference h).GetAssemblyName() ]
+
+    let metadataOf (reference: AssemblyName) =
+        [ runtimeDir; AppContext.BaseDirectory ]
+        |> List.map (fun dir -> Path.Combine(dir, reference.Name + ".dll"))
+        |> List.tryFind File.Exists
+        |> Option.map (fun path ->
+            match metadataOnly path with
+            | DebuggeeImage.Metadata(metadata, _) -> metadata
+            | DebuggeeImage.PE _ -> failwith "metadata expected")
+
+    let loaded =
+        [
+            for path in loaded do
+                let fileName = if path = self then Path.Combine(directory, Path.GetFileName path) else debuggeePath path
+
+                { FileName = fileName; Image = metadataOnly path; IsOptional = false },
+                Path.GetFileNameWithoutExtension path,
+                references path
+        ]
+
+    [ for m, _, _ in loaded -> m ], ReferencedModules.modules metadataOf loaded
+
+/// The directory of an FSharp.Core that is not the one this process uses: its module version ID differs.
+let private otherFSharpCoreDirectory = Path.Combine(AppContext.BaseDirectory, "netfx")
+
+[<Fact>]
+let ``FSharp.Core that is not loaded yet is read from its file`` () =
+    let loaded, referenced = modulesWithoutFSharpCore AppContext.BaseDirectory
+    let moduleNamed name = referenced |> List.find (fun m -> Path.GetFileName m.FileName = name)
+
+    match (moduleNamed "FSharp.Core.dll").Image with
+    | DebuggeeImage.PE image -> Assert.Equal<byte>(File.ReadAllBytes(typeof<list<int>>.Assembly.Location), image)
+    | DebuggeeImage.Metadata _ -> failwith "FSharp.Core was not read from its file"
+
+    // Only FSharp.Core references netstandard, and only netstandard names the assembly of WebClient,
+    // which FSharp.Core extends: without it, FSharp.Core's namespaces are not open.
+    for name in [ "netstandard.dll"; "System.Net.WebClient.dll" ] do
+        Assert.DoesNotContain(loaded, fun m -> Path.GetFileName m.FileName = name)
+        moduleNamed name |> ignore
+
+    use session = EvaluationSession.Create(loaded @ referenced)
+    let frame = frameOf (methodOf fixtures "add")
+
+    let resultType (compiled: Result<CompiledExpression, EvaluationDiagnostic list>) =
+        match compiled with
+        | Ok compiled -> compiled.ResultType
+        | Error diagnostics -> failwithf "%A" diagnostics
+
+    Assert.Equal("int", resultType (session.CompileExpression(frame, "x + y")))
+    Assert.Equal("int list", resultType (session.CompileExpression(frame, "[ x ] |> List.map (fun i -> i + y)")))
+    Assert.Equal("string", resultType (session.CompileStatement(frame, "let a = \"x\"")))
+
+    match session.CompileLocals(frame, false) with
+    | Ok compiled ->
+        let names = compiled.Locals |> List.map _.Name
+        Assert.Contains("x", names)
+        Assert.Contains("y", names)
+    | Error diagnostics -> failwithf "%A" diagnostics
+
+[<Fact>]
+let ``a session without the debuggee's FSharp.Core is not built with the evaluator's own`` () =
+    // No file beside the debuggee's modules, and a file that is another FSharp.Core. The compiler
+    // would take the FSharp.Core beside itself, which is there in this test.
+    for directory in [ @"Z:\debuggee\app"; otherFSharpCoreDirectory ] do
+        let loaded, referenced = modulesWithoutFSharpCore directory
+        let build = Threading.Tasks.Task.Run(fun () -> EvaluationSession.Create(loaded @ referenced))
+
+        match SessionBuild.state build (TimeSpan.FromMinutes 1.0) with
+        | SessionBuild.Failed(FSharpCoreNotAvailable as e) -> Assert.Contains("has not loaded FSharp.Core yet", e.Message)
+        | state -> failwithf "%A" state
+
+[<Fact>]
+let ``the directories of modules leave out modules without a full path`` () =
+    let paths = [ @"C:\app\a.dll"; @"c:\APP\b.dll"; "Dynamic#1"; ""; @"C:\shared\c.dll" ]
+    Assert.Equal<string list>([ @"C:\app"; @"C:\shared" ], ReferencedModules.directoriesOf paths)
+
 [<Fact>]
 let ``a failed session build answers at once, without its exception`` () =
     let failed = Threading.Tasks.Task.Run(fun () -> failwith "import failed": int)
     let sw = Diagnostics.Stopwatch.StartNew()
-    Assert.Equal(SessionBuild.Failed, SessionBuild.state failed (TimeSpan.FromSeconds 10.0))
-    Assert.Equal(SessionBuild.Failed, SessionBuild.state failed (TimeSpan.FromSeconds 10.0))
+
+    for _ in 1..2 do
+        match SessionBuild.state failed (TimeSpan.FromSeconds 10.0) with
+        | SessionBuild.Failed e -> Assert.Equal("import failed", e.Message)
+        | state -> failwithf "%A" state
+
     Assert.True(sw.Elapsed < TimeSpan.FromSeconds 5.0, $"{sw.Elapsed}")
 
     let building = Threading.Tasks.TaskCompletionSource<int>()

@@ -26,3 +26,4 @@
 - **Warm-up**: work started early to hide latency. The compiler warm-up runs when FSharp.Core loads. The session build runs at the first break.
 - **Exp instance**: the experimental Visual Studio instance (`/rootSuffix Exp`) that the `eng/` scripts deploy to.
 - **TestDebuggee**: the F# app in `tests/TestDebuggee` that the live checks debug. "Break 1", "X10" are its named stops.
+- **EarlyDebuggee**: the small F# app in `tests/EarlyDebuggee` that stops before the runtime loads FSharp.Core.

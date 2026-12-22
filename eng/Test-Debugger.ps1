@@ -232,6 +232,33 @@ $runs = @(
         }
     }
     @{
+        Name = 'before FSharp.Core loads'
+        Arguments = @{
+            App = 'EarlyDebuggee'
+            Breaks = 2
+            Expressions = @()
+            Immediate = @(
+                '1: let a = "x" => "x"'
+                '1: let mutable b = doubled + 1 => 43'
+            )
+            Expect = @(
+                '1: doubled => 42'
+                '1: doubled + name.Length => 45'
+                '1: a + name => "xabc"'
+                '1: List.map (fun i -> i + x) [ 1; 2 ] => [22; 23]'
+                '1: Some x => Some 21'
+                '1: undefinedName => !error'
+                '2: numbers => [45; 1]'
+                '2: List.sum numbers => 46'
+            )
+            ExpectLocalType = @('1: x => int', '1: name => string', '1: doubled => int', '2: numbers => int list')
+            # The session of break 1 was built with FSharp.Core from its file.
+            ExpectLog = @('FSharp.Core is not loaded yet: read from its file')
+            AssignLocal = @('1: doubled = 42')
+            ExpectEnd = $true
+        }
+    }
+    @{
         Name = 'breakpoint condition'
         Arguments = @{
             Breaks = 7
